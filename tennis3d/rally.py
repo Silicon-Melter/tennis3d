@@ -112,7 +112,11 @@ def _launch(rng, start, target, direction, params, dt):
 
 
 def _sample(segments, events, shot_is_in, fps, end):
-    times = np.arange(int(np.floor(end * fps)) + 1, dtype=np.float64) / fps
+    for event in events:
+        event.frame = round(event.time * fps)
+    # A terminal bounce can be closer to the frame just after contact.
+    last_frame = max(int(np.floor(end * fps)), events[-1].frame)
+    times = np.arange(last_frame + 1, dtype=np.float64) / fps
     xyz = np.empty((len(times), 3))
     vel = np.empty_like(xyz)
     spin = np.empty_like(xyz)
@@ -122,7 +126,8 @@ def _sample(segments, events, shot_is_in, fps, end):
         last = np.searchsorted(times, start + duration)
         if start + duration == end:
             last = len(times)
-        queries = times[first:last] - start
+        # Use the terminal state if the nearest frame falls after contact.
+        queries = np.minimum(times[first:last] - start, duration)
         if len(local_t) == 1:
             xyz[first:last], vel[first:last] = positions[0], velocities[0]
         else:
@@ -136,8 +141,6 @@ def _sample(segments, events, shot_is_in, fps, end):
             )
         spin[first:last] = angular
 
-    for event in events:
-        event.frame = min(round(event.time * fps), len(times) - 1)
     return Rally(fps, times, xyz, vel, spin, events, shot_is_in)
 
 
