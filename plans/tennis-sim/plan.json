@@ -1,0 +1,45 @@
+{
+ "plan": "tennis-sim",
+ "title": "Tennis simulator with exact 3D ground truth: physics, rallies, camera, noisy 2D, metrics",
+ "base": "master",
+ "steps": [
+  {
+   "id": "tests",
+   "kind": "tests",
+   "brief": "briefs/tests.md",
+   "scope": [
+    "tests/test_court.py",
+    "tests/test_physics.py",
+    "tests/test_camera.py",
+    "tests/test_rally.py",
+    "tests/test_observe.py",
+    "tests/test_dataset.py",
+    "tests/test_metrics.py"
+   ]
+  },
+  {
+   "id": "coder",
+   "kind": "coder",
+   "needs": ["tests"],
+   "tests": "tests",
+   "brief": "briefs/coder.md",
+   "scope": [
+    "tennis3d/__init__.py",
+    "tennis3d/court.py",
+    "tennis3d/physics.py",
+    "tennis3d/camera.py",
+    "tennis3d/rally.py",
+    "tennis3d/observe.py",
+    "tennis3d/dataset.py",
+    "tennis3d/metrics.py"
+   ],
+   "retries": 2,
+   "timeout_min": 60
+  },
+  {
+   "id": "review",
+   "kind": "review",
+   "needs": ["coder"]
+  }
+ ]
+}
