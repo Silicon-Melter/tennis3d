@@ -1,0 +1,5 @@
+{
+ "test_cmd": "python3 -m pytest -q -p no:cacheprovider {tests}",
+ "test_image": "linkedin-slop-test:1",
+ "test_dockerfile": "docker/test.Dockerfile"
+}

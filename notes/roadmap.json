@@ -1,0 +1,9 @@
+{
+ "goal": "<one sentence: what done looks like>",
+ "steps": [
+  ["done", "Repository set up for the lead", ""],
+  {"what": "<first piece of work>", "plan": "<plan id, once the plan exists>", "status": "next"},
+  ["later", "<a later piece of work>", ""]
+ ],
+ "moves": []
+}
