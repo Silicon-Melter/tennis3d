@@ -1,14 +1,46 @@
 {
  "goal": "Open-source tennis 3D ball reconstruction from one camera (depth / physics / learned), measured on exact synthetic ground truth, for a LinkedIn post answering the GPT-6.3 Astra demo",
  "steps": [
-  ["done", "Repository set up for the lead", ""],
-  ["done", "Research: Astra vision hype and monocular 3D tennis literature", "notes/research-2026-12-16-astra-context.md"],
-  {"what": "P1 simulator: ball physics, rallies, camera, noisy observations, metrics", "plan": "tennis-sim", "status": "next"},
-  ["later", "P1b renderer: synthetic video frames and depth maps (tennis-render)", ""],
-  ["later", "P2 method B: court calibration + physics state estimation (tennis-physics)", ""],
-  ["later", "P3 method A: zero-shot monocular depth baseline (tennis-depth)", ""],
-  ["later", "P4 method C: learned 2D-to-3D lifting trained on synthetic rallies (tennis-lift)", ""],
-  ["later", "P5 benchmark table, real-clip demo video, post draft (tennis-bench)", ""]
+  [
+   "done",
+   "Repository set up for the lead",
+   ""
+  ],
+  [
+   "done",
+   "Research: Astra vision hype and monocular 3D tennis literature",
+   "notes/research-2026-12-16-astra-context.md"
+  ],
+  {
+   "what": "P1 simulator: ball physics, rallies, camera, noisy observations, metrics",
+   "plan": "tennis-sim",
+   "status": "done"
+  },
+  {
+   "what": "P1b renderer: synthetic video frames and exact depth maps, return contact heights",
+   "plan": "tennis-render",
+   "status": "next"
+  },
+  [
+   "later",
+   "P2 method B: court calibration + physics state estimation (tennis-physics)",
+   ""
+  ],
+  [
+   "later",
+   "P3 method A: zero-shot monocular depth baseline (tennis-depth)",
+   ""
+  ],
+  [
+   "later",
+   "P4 method C: learned 2D-to-3D lifting trained on synthetic rallies (tennis-lift)",
+   ""
+  ],
+  [
+   "later",
+   "P5 benchmark table, real-clip demo video, post draft (tennis-bench)",
+   ""
+  ]
  ],
  "moves": []
 }
