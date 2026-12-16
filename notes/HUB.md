@@ -7,6 +7,6 @@ answering OpenAI's GPT-6.3 Astra tennis demo ("right tool for the job").
 **State (2026-12-17):** Research done (notes/research-2026-12-16-astra-context.md). Methods decided
 (notes/decisions/2026-12-17-tennis-methods.md). Test container now has numpy, scipy, OpenCV. P1 `tennis-sim` is being sent.
 
-**Next:** P1 simulator → P1b renderer → P2 physics (B), P3 depth (A), P4 learned (C) → P5 benchmark + demo + post.
+**Next:** P1 simulator → P1b renderer → P2 physics (B), P3 depth (A), P4 learned (C) → P5 benchmark + demo + post. GPU steps run on the 3070, GPU 1.
 
 **Open questions for the owner:** none blocking. Later: run gpt-6.3-astra on the same clips (API cost)?

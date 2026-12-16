@@ -6,7 +6,7 @@
   least squares, the batch form of a Kalman/RTS smoother);
 - C: a learned 2D-to-3D lifting network trained only on synthetic rallies.
 All three are measured on our own simulator's exact 3D truth. Running Astra itself comes later, once ours works.
-GPU steps go to 4090-u24 (4090-u22 is parked).
+GPU steps (P3 depth, P4 training, P5 bench) go to the 3070, GPU 1 (owner, 2026-12-17; GPU 0 runs CARLA re-drives). CPU-only plans may run anywhere; tennis-sim runs on 4090-u24.
 
 **Why:** no public real tennis dataset has 3D ball positions (SynthNet, Kienzle et al. and "Where Is The Ball" all fall
 back to synthetic or table-tennis mocap data). OpenAI published no accuracy for its demo, so exact ground truth is the
