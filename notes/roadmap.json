@@ -18,7 +18,7 @@
   },
   {
    "what": "P1b renderer: synthetic video frames and exact depth maps, return contact heights",
-   "plan": "tennis-render",
+   "plan": "tennis-render2",
    "status": "next"
   },
   [
