@@ -1,0 +1,12 @@
+{
+ "plan": "tennis-render2",
+ "title": "Synthetic broadcast video with exact per-frame depth, and realistic return contact heights",
+ "base": "master",
+ "steps": [
+  {"id": "tests", "kind": "tests", "brief": "briefs/tests.md",
+   "scope": ["tests/test_render.py", "tests/test_rally_contact.py"]},
+  {"id": "coder", "kind": "coder", "needs": ["tests"], "tests": "tests", "brief": "briefs/coder.md",
+   "scope": ["tennis3d/render.py", "tennis3d/rally.py"], "retries": 2, "timeout_min": 60},
+  {"id": "review", "kind": "review", "needs": ["coder"]}
+ ]
+}
