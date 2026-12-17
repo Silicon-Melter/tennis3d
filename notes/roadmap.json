@@ -19,13 +19,18 @@
   {
    "what": "P1b renderer: synthetic video frames and exact depth maps, return contact heights",
    "plan": "tennis-render2",
+   "status": "done"
+  },
+  {
+   "what": "P1c realism: anti-aliased ball and lines, net clearance, off-axis depth test",
+   "plan": "tennis-realism",
    "status": "next"
   },
-  [
-   "later",
-   "P2 method B: court calibration + physics state estimation (tennis-physics)",
-   ""
-  ],
+  {
+   "what": "P2 method B: court calibration + physics state estimation",
+   "plan": "tennis-physics",
+   "status": "next"
+  },
   [
    "later",
    "P3 method A: zero-shot monocular depth baseline (tennis-depth)",
