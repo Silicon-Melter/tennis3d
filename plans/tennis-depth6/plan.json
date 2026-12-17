@@ -1,0 +1,64 @@
+{
+ "plan": "tennis-depth6",
+ "title": "Method A: zero-shot monocular depth baseline vs method B on exact ground truth",
+ "base": "master",
+ "steps": [
+  {
+   "id": "tests",
+   "kind": "tests",
+   "brief": "briefs/tests.md",
+   "scope": [
+    "tests/test_depth_baseline.py",
+    "tests/test_eval_depth.py"
+   ]
+  },
+  {
+   "id": "coder",
+   "kind": "coder",
+   "needs": [
+    "tests"
+   ],
+   "tests": "tests",
+   "brief": "briefs/coder.md",
+   "scope": [
+    "tennis3d/depth_baseline.py",
+    "tennis3d/depth_models.py",
+    "scripts/setup_gpu_env.sh",
+    "scripts/eval_depth.py"
+   ],
+   "retries": 2,
+   "timeout_min": 90,
+   "worker": "claude-sonnet"
+  },
+  {
+   "id": "gpuenv",
+   "kind": "cmd",
+   "needs": [
+    "coder"
+   ],
+   "res": "cpu",
+   "expect": "pass",
+   "run": "bash scripts/setup_gpu_env.sh",
+   "timeout_min": 45
+  },
+  {
+   "id": "gpueval",
+   "kind": "cmd",
+   "needs": [
+    "gpuenv"
+   ],
+   "res": "gpu1",
+   "est_hours": 1,
+   "expect": "pass",
+   "run": "~/.venvs/tennis3d/bin/python scripts/eval_depth.py --n 20 --seed 9000 --models da2-metric-outdoor-large,depthpro --every 3 --out ~/tennis3d-results/depth-eval",
+   "timeout_min": 75
+  },
+  {
+   "id": "review",
+   "kind": "review",
+   "needs": [
+    "gpueval"
+   ]
+  }
+ ]
+}
