@@ -71,38 +71,46 @@ def _at_y(flight, level, direction):
 
 
 def _launch(rng, start, target, direction, params, dt):
+    """Solve for a landing and net crossing in metres with integration steps in seconds."""
     delta = target - start[:2]
     net_fraction = -start[1] / delta[1]
     net_x = start[0] + net_fraction * delta[0]
-    # A drag-free trajectory provides an initial guess. Leave room for the
-    # difference between the guessed parabola and the integrated trajectory.
-    net_z = net_height(net_x) + max(BALL_RADIUS, params.radius) + rng.uniform(0.35, 0.95)
+    clearance = rng.uniform(0.5, 1.8)
+    # A drag-free trajectory provides an initial guess for all three velocities.
+    net_z = net_height(net_x) + BALL_RADIUS + clearance
     straight_z = start[2] * (1 - net_fraction) + params.radius * net_fraction
     duration = sqrt(2 * max(net_z - straight_z, 0.55) / (G * net_fraction * (1 - net_fraction)))
     vz = (params.radius - start[2]) / duration + G * duration / 2
     angular_speed = rng.uniform(-200, 0) if rng.random() < 0.2 else rng.uniform(0, 400)
     latest = None
 
-    def residual(horizontal):
+    def residual(velocity):
         nonlocal latest
-        vx, vy = horizontal
+        vx, vy, _ = velocity
         speed = hypot(vx, vy)
         spin = angular_speed * np.array([-vy, vx, 0.0]) / speed if speed else np.zeros(3)
-        flight = simulate_flight(start, (vx, vy, vz), spin, params, dt=dt)
-        latest = horizontal.copy(), flight, spin
-        return flight[1][-1, :2] - target
+        flight = simulate_flight(start, velocity, spin, params, dt=dt)
+        landing = flight[1][-1]
+        crossing = _at_y(flight, 0.0, direction)
+        point = landing if crossing is None else crossing[1]
+        latest = velocity.copy(), flight, spin, crossing
+        height_error = point[2] - net_height(point[0]) - BALL_RADIUS - clearance
+        return (*(landing[:2] - target), height_error)
 
-    solution = root(residual, 1.2 * delta / duration, options={"xtol": 1e-5, "maxfev": 18})
+    guess = (*(1.2 * delta / duration), vz)
+    solution = root(residual, guess, options={"xtol": 1e-5, "maxfev": 24})
     if not np.array_equal(solution.x, latest[0]):
         residual(solution.x)
-    _, flight, spin = latest
+    _, flight, spin, crossing = latest
     _, xyz, vel = flight
     if xyz[-1, 2] != params.radius or vel[-1, 2] >= 0:
         return None
     if np.linalg.norm(xyz[-1, :2] - target) > 0.05:
         return None
+    # A short flight to a distant target can require more than the 75 m/s speed limit.
+    if np.any(np.linalg.norm(vel, axis=1) >= 75.0):
+        return None
 
-    crossing = _at_y(flight, 0.0, direction)
     if crossing is None:
         return None
     _, point, _ = crossing
