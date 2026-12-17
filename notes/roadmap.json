@@ -38,7 +38,7 @@
   },
   {
    "what": "P3 method A: zero-shot monocular depth vs B (GPU eval on 3070)",
-   "plan": "tennis-depth2",
+   "plan": "tennis-depth3",
    "status": "next"
   },
   {
