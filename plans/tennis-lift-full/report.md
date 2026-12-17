@@ -10,7 +10,7 @@ The lead keeps a copy in its scratchpad.
 - Training: 19:07–23:38, 4 h 32 min, about 2.45 steps/s, on physical GPU 1 (pinned with CUDA_VISIBLE_DEVICES=1), exit 0.
 - Evaluation: `~/tennis3d-results/lift-eval-v2/{summary.md,results.json}`.
 
-## HOW IT WAS TESTED AND WHY THAT WAY
+## HOW IT WAS TESTED, AND WHY THAT WAY
 The code was verified and merged in PR #7 (swe-verify PASS @6f763de). This plan only runs that code.
 The lead read the training log's validation curve and the evaluation output, and compared each rally with the step-18k evaluation on the same seeds.
 
