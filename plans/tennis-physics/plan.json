@@ -1,0 +1,12 @@
+{
+ "plan": "tennis-physics",
+ "title": "Method B: court calibration and physics state estimation of the 3D ball path",
+ "base": "master",
+ "steps": [
+  {"id": "tests", "kind": "tests", "brief": "briefs/tests.md",
+   "scope": ["tests/test_calib.py", "tests/test_physics_fit.py"]},
+  {"id": "coder", "kind": "coder", "needs": ["tests"], "tests": "tests", "brief": "briefs/coder.md",
+   "scope": ["tennis3d/calib.py", "tennis3d/physics_fit.py"], "retries": 2, "timeout_min": 90},
+  {"id": "review", "kind": "review", "needs": ["coder"]}
+ ]
+}
