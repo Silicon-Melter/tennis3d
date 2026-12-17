@@ -46,6 +46,11 @@
    "plan": "tennis-lift3",
    "status": "done"
   },
+  {
+   "what": "P4b method C full 40k-step training (3070 GPU 1, ~5 h)",
+   "plan": "tennis-lift-full",
+   "status": "next"
+  },
   [
    "later",
    "P5 benchmark table, real-clip demo video, post draft (tennis-bench)",
