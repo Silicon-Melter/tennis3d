@@ -1,0 +1,12 @@
+{
+ "plan": "tennis-realism",
+ "title": "Anti-aliased ball and lines, shots with realistic net clearance, off-axis depth test",
+ "base": "master",
+ "steps": [
+  {"id": "tests", "kind": "tests", "brief": "briefs/tests.md",
+   "scope": ["tests/test_render_aa.py", "tests/test_rally_realism.py"]},
+  {"id": "coder", "kind": "coder", "needs": ["tests"], "tests": "tests", "brief": "briefs/coder.md",
+   "scope": ["tennis3d/render.py", "tennis3d/rally.py"], "retries": 2, "timeout_min": 60},
+  {"id": "review", "kind": "review", "needs": ["coder"]}
+ ]
+}
