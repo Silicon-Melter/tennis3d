@@ -1,0 +1,6 @@
+# GPU-side packages for the depth baseline (method A) and the learned lifting model (method C).
+# Installed by scripts/setup_gpu_env.sh into ~/.venvs/tennis3d on a worker machine, together with requirements.txt.
+torch>=2.4
+transformers>=4.49
+safetensors
+pillow

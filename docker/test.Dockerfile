@@ -4,4 +4,6 @@
 FROM python:3.12-slim
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
+# CPU-only PyTorch for unit tests of the learned method (no GPU in tests).
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
 WORKDIR /work
