@@ -42,9 +42,9 @@
    "status": "done"
   },
   {
-   "what": "P4 method C: learned lifting, 2 h training on 3070 GPU 1 (waits for owner Go)",
+   "what": "P4 method C: learned lifting (18k-step checkpoint; full run pending owner)",
    "plan": "tennis-lift3",
-   "status": "next"
+   "status": "done"
   },
   [
    "later",
