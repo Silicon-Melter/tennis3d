@@ -34,7 +34,7 @@
   {
    "what": "P2b method B robustness: no bounce-free fits of bounced shots",
    "plan": "tennis-physics-robust",
-   "status": "next"
+   "status": "done"
   },
   {
    "what": "P3 method A: zero-shot monocular depth vs B (GPU eval on 3070)",
