@@ -29,6 +29,7 @@ NET_COLOR = (25, 25, 25)
 SKY_COLOR = (170, 200, 230)
 
 _POST_RADIUS = 0.04
+_NET_TAPE_HEIGHT = 0.05
 _PLAYER_HALF_SIZE = np.array([0.25, 0.15, 0.9])
 _BOX_SIGNS = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
 _EXPOSURE_SAMPLES = 9
@@ -118,7 +119,7 @@ def render_background(cam, rng=None):
     z = origin[2] + net_z * dz
     top = net_height(x)
     net = (net_z > 0) & (net_z < depth) & (np.abs(x) <= NET_POST_X) & (z >= 0) & (z <= top)
-    tape = net & (z >= top - 0.05)
+    tape = net & (z >= top - _NET_TAPE_HEIGHT)
     body = net & ~tape
     rgb[body] = (rgb[body].astype(np.uint16) + NET_COLOR) // 2
     rgb[tape] = LINE_COLOR
@@ -197,14 +198,30 @@ def _ball_depth(rays, centre):
     return np.where((discriminant >= 0) & (back > 0), np.where(front > 0, front, back), np.inf)
 
 
-def _draw_ball(cam, inverse_intrinsics, rgb, depth, positions):
+def _behind_net_tape(origin, positions):
+    # Test the continuous centre ray of each exposure sample so that a
+    # tape-occluded ball stays hidden at the top edge of the rasterized net.
+    fraction = _plane_depth(-origin[1], positions[:, 1] - origin[1])
+    x = origin[0] + fraction * (positions[:, 0] - origin[0])
+    z = origin[2] + fraction * (positions[:, 2] - origin[2])
+    top = net_height(x)
+    return (
+        (fraction > 0) & (fraction < 1) & (np.abs(x) <= NET_POST_X)
+        & (z >= top - _NET_TAPE_HEIGHT) & (z <= top)
+    )
+
+
+def _draw_ball(cam, inverse_intrinsics, origin, rgb, depth, positions):
     camera_points = positions @ cam.R.T + cam.t
     centres = cam.project(positions)
     radii = np.divide(
         cam.K[0, 0] * BALL_RADIUS, camera_points[:, 2],
         out=np.zeros(len(positions)), where=camera_points[:, 2] > 0,
     )
-    valid = np.isfinite(centres).all(axis=1) & (camera_points[:, 2] > 0)
+    valid = (
+        np.isfinite(centres).all(axis=1) & (camera_points[:, 2] > 0)
+        & ~_behind_net_tape(origin, positions)
+    )
     if not np.any(valid):
         return
     lower = centres[valid] - radii[valid, None]
@@ -252,8 +269,8 @@ def render_frame(cam, background, ball_xyz, ball_vel, fps, players=None, shutter
     """
     rgb, depth = (layer.copy() for layer in background)
     inverse_intrinsics = np.linalg.inv(cam.K)
+    origin = cam.center()
     if players is not None:
-        origin = cam.center()
         for feet, color in zip(players, ((200, 60, 60), (230, 230, 230))):
             _draw_player(cam, inverse_intrinsics, origin, rgb, depth, feet, color)
 
@@ -263,7 +280,7 @@ def render_frame(cam, background, ball_xyz, ball_vel, fps, players=None, shutter
         offsets = np.linspace(-half_exposure, half_exposure, _EXPOSURE_SAMPLES)
         positions = ball + offsets[:, None] * np.asarray(ball_vel)
         positions[_EXPOSURE_SAMPLES // 2] = ball
-        _draw_ball(cam, inverse_intrinsics, rgb, depth, positions)
+        _draw_ball(cam, inverse_intrinsics, origin, rgb, depth, positions)
     return rgb, depth
 
 
