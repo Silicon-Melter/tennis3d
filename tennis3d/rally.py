@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import hypot, sqrt
 
 import numpy as np
-from scipy.optimize import root
+from scipy.optimize import brentq, root
 
 from .court import HALF_LENGTH, SINGLES_HALF_WIDTH, is_in, net_height
 from .physics import (
@@ -111,6 +111,40 @@ def _launch(rng, start, target, direction, params, dt):
     return flight, spin
 
 
+def _return_contact(flight, height):
+    """Find the rebound apex or descending contact at height in metres."""
+    times, positions, velocities = flight
+    descending = np.flatnonzero(velocities[:, 2] <= 0)
+    if not len(descending) or descending[0] == 0:
+        return None
+
+    right = descending[0]
+    left = right - 1
+    step = times[right] - times[left]
+    states = positions[left], velocities[left], positions[right], velocities[right]
+    apex_fraction = brentq(lambda s: _interpolate(*states, step, s)[1][2], 0.0, 1.0)
+    apex, apex_velocity = _interpolate(*states, step, apex_fraction)
+    apex_time = times[left] + apex_fraction * step
+    if apex[2] <= height:
+        return apex_time, apex
+
+    below = np.flatnonzero(positions[right:, 2] <= height)
+    if not len(below):
+        return None
+    if below[0] == 0:
+        time, point, velocity = apex_time, apex, apex_velocity
+    else:
+        right += below[0]
+        time, point, velocity = times[right - 1], positions[right - 1], velocities[right - 1]
+    step = times[right] - time
+    fraction = _crossing_fraction(
+        point[2], velocity[2], positions[right, 2], velocities[right, 2], step, height,
+    )
+    contact, _ = _interpolate(point, velocity, positions[right], velocities[right], step, fraction)
+    contact[2] = height
+    return time + fraction * step, contact
+
+
 def _sample(segments, events, shot_is_in, fps, end):
     for event in events:
         event.frame = round(event.time * fps)
@@ -186,10 +220,9 @@ def generate_rally(rng, fps=50.0, n_shots=(2, 6), p_out=0.1, params=None) -> Ral
                     duration = rebound[0][-1]
                     break
 
-                next_y = landing[1] + direction * rng.uniform(0.8, 2.6)
-                hit = _at_y(rebound, next_y, direction)
-                if hit is not None and hit[1][2] > params.radius:
-                    duration, next_start, _ = hit
+                hit = _return_contact(rebound, rng.uniform(0.6, 1.3))
+                if hit is not None and abs(hit[1][1]) <= HALF_LENGTH + 6:
+                    duration, next_start = hit
                     break
             else:
                 break
