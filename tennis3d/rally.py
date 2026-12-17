@@ -76,7 +76,7 @@ def _launch(rng, start, target, direction, params, dt):
     net_x = start[0] + net_fraction * delta[0]
     # A drag-free trajectory provides an initial guess. Leave room for the
     # difference between the guessed parabola and the integrated trajectory.
-    net_z = net_height(net_x) + max(BALL_RADIUS, params.radius) + rng.uniform(0.35, 0.95)
+    net_z = net_height(net_x) + max(BALL_RADIUS, params.radius) + rng.uniform(0.5, 1.8)
     straight_z = start[2] * (1 - net_fraction) + params.radius * net_fraction
     duration = sqrt(2 * max(net_z - straight_z, 0.55) / (G * net_fraction * (1 - net_fraction)))
     vz = (params.radius - start[2]) / duration + G * duration / 2
@@ -100,6 +100,9 @@ def _launch(rng, start, target, direction, params, dt):
     if xyz[-1, 2] != params.radius or vel[-1, 2] >= 0:
         return None
     if np.linalg.norm(xyz[-1, :2] - target) > 0.05:
+        return None
+    # A short flight to a distant target can require more than the 75 m/s speed limit.
+    if np.any(np.linalg.norm(vel, axis=1) >= 75.0):
         return None
 
     crossing = _at_y(flight, 0.0, direction)

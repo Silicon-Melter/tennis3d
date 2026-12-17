@@ -33,6 +33,13 @@ _NET_TAPE_HEIGHT = 0.05
 _PLAYER_HALF_SIZE = np.array([0.25, 0.15, 0.9])
 _BOX_SIGNS = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
 _EXPOSURE_SAMPLES = 9
+_BACKGROUND_GRID = 3
+_BALL_GRID = 5
+
+
+def _subpixel_offsets(size):
+    """Return evenly spaced sample offsets from the pixel centre in pixels."""
+    return (np.arange(size) + 0.5) / size - 0.5
 
 
 def _pixel_rays(inverse_intrinsics, rows, columns):
@@ -87,13 +94,38 @@ def _post_depth(origin, rays, x):
     return depth
 
 
+def _post_sample_bounds(cam, x, u, v):
+    """Find the subpixel rows and columns that can see a post at x metres."""
+    half_height = NET_HEIGHT_POST / 2
+    corners = [x, 0, half_height] + _BOX_SIGNS * [_POST_RADIUS, _POST_RADIUS, half_height]
+    if np.any(corners @ cam.R[2] + cam.t[2] <= 0):
+        return np.s_[:, :]
+    projected = cam.project(corners)
+    lower, upper = projected.min(axis=0), projected.max(axis=0)
+    # Pad by one grid sample to keep tangencies on the projected bounds.
+    left, right = np.searchsorted(u, [lower[0], upper[0]])
+    top, bottom = np.searchsorted(v, [lower[1], upper[1]])
+    return np.s_[max(top - 1, 0):bottom + 1, max(left - 1, 0):right + 1]
+
+
 def render_background(cam, rng=None):
-    """Return uint8 RGB and float32 camera-Z depth in metres for the static scene."""
-    rays = _pixel_rays(np.linalg.inv(cam.K), slice(0, cam.height), slice(0, cam.width)) @ cam.R
+    """Return area-averaged uint8 RGB and pixel-centre camera-Z depth in metres."""
+    size = _BACKGROUND_GRID
+    offsets = _subpixel_offsets(size)
+    u = (np.arange(cam.width)[:, None] + offsets).ravel()
+    v = (np.arange(cam.height)[:, None] + offsets).ravel()
+    sample_shape = (cam.height, size, cam.width, size)
+    pixels = np.ones((v.size, u.size, 3))
+    pixels[..., 0] = u
+    pixels[..., 1] = v[:, None]
+    rays = pixels @ np.linalg.inv(cam.K).T
+    del pixels
+    rays /= rays[..., 2, None]
+    rays = rays @ cam.R
     origin = cam.center()
     dx, dy, dz = np.moveaxis(rays, -1, 0)
-    depth = np.full((cam.height, cam.width), np.inf)
-    rgb = np.empty((cam.height, cam.width, 3), dtype=np.uint8)
+    depth = np.full(dx.shape, np.inf)
+    rgb = np.empty((*dx.shape, 3), dtype=np.uint8)
     rgb[:] = SKY_COLOR
 
     ground_z = _plane_depth(-origin[2], dz)
@@ -105,14 +137,22 @@ def render_background(cam, rng=None):
     ground_rgb = np.where(court[:, None], COURT_COLOR, SURROUND_COLOR)
     ground_rgb[_court_lines(x, y)] = LINE_COLOR
     if rng is not None:
-        ground_rgb = np.clip(ground_rgb + rng.integers(-8, 9, size=(len(x), 1)), 0, 255)
+        ground_samples = ground.reshape(sample_shape)
+        centre_ground = ground_samples[:, size // 2, :, size // 2]
+        edge_ground = ground_samples.any(axis=(1, 3)) & ~centre_ground
+        noise = np.zeros((cam.height, cam.width), dtype=np.int16)
+        noise[centre_ground] = rng.integers(-8, 9, size=np.count_nonzero(centre_ground))
+        noise[edge_ground] = rng.integers(-8, 9, size=np.count_nonzero(edge_ground))
+        sample_noise = noise.repeat(size, axis=0).repeat(size, axis=1)
+        ground_rgb = np.clip(ground_rgb + sample_noise[ground, None], 0, 255)
     rgb[ground] = ground_rgb
 
     for x in (-NET_POST_X, NET_POST_X):
-        post_z = _post_depth(origin, rays, x)
-        visible = post_z < depth
-        rgb[visible] = NET_COLOR
-        depth[visible] = post_z[visible]
+        bounds = _post_sample_bounds(cam, x, u, v)
+        post_z = _post_depth(origin, rays[bounds], x)
+        visible = post_z < depth[bounds]
+        rgb[bounds][visible] = NET_COLOR
+        depth[bounds][visible] = post_z[visible]
 
     net_z = _plane_depth(-origin[1], dy)
     x = origin[0] + net_z * dx
@@ -125,7 +165,10 @@ def render_background(cam, rng=None):
     rgb[tape] = LINE_COLOR
     depth[net] = net_z[net]
 
-    return rgb, depth.astype(np.float32)
+    totals = rgb.reshape((*sample_shape, 3)).sum(axis=(1, 3), dtype=np.uint16)
+    samples = size**2
+    centre_depth = depth.reshape(sample_shape)[:, size // 2, :, size // 2]
+    return ((totals + samples // 2) // samples).astype(np.uint8), centre_depth.astype(np.float32)
 
 
 def player_positions(rally):
@@ -198,6 +241,17 @@ def _ball_depth(rays, centre):
     return np.where((discriminant >= 0) & (back > 0), np.where(front > 0, front, back), np.inf)
 
 
+def _ball_surface_depth(inverse_intrinsics, centre, u, v, radial_fraction_sq):
+    """Return front-surface camera-Z in metres at image coordinates in pixels."""
+    pixels = np.stack((u, v, np.ones_like(u)), axis=-1)
+    rays = pixels @ inverse_intrinsics.T
+    rays /= rays[..., 2, None]
+    depth = _ball_depth(rays, centre)
+    # The coverage disc is circular even when the exact sphere projection is not.
+    disc_depth = centre[2] - BALL_RADIUS * np.sqrt(np.maximum(1 - radial_fraction_sq, 0))
+    return np.where(np.isfinite(depth), depth, np.maximum(disc_depth, 0))
+
+
 def _behind_net_tape(origin, positions):
     # Test the continuous centre ray of each exposure sample so that a
     # tape-occluded ball stays hidden at the top edge of the rasterized net.
@@ -212,6 +266,7 @@ def _behind_net_tape(origin, positions):
 
 
 def _draw_ball(cam, inverse_intrinsics, origin, rgb, depth, positions):
+    """Blend exposed ball positions in metres and write sharp camera-Z depth in metres."""
     camera_points = positions @ cam.R.T + cam.t
     centres = cam.project(positions)
     radii = np.divide(
@@ -224,42 +279,81 @@ def _draw_ball(cam, inverse_intrinsics, origin, rgb, depth, positions):
     )
     if not np.any(valid):
         return
-    lower = centres[valid] - radii[valid, None]
-    upper = centres[valid] + radii[valid, None]
+    # Include pixels whose centres lie outside the disc but whose areas overlap it.
+    padding = radii[valid, None] + 0.5
+    lower = centres[valid] - padding
+    upper = centres[valid] + padding
     bounds = _pixel_bounds(cam, lower.min(axis=0), upper.max(axis=0))
     if bounds is None:
         return
 
     rows, columns = bounds
     coverage = np.zeros((rows.stop - rows.start, columns.stop - columns.start), dtype=np.uint8)
+    offsets = _subpixel_offsets(_BALL_GRID)
+    sample_u, sample_v = (a.ravel() for a in np.meshgrid(offsets, offsets))
+    samples = _BALL_GRID**2
     sharp = _EXPOSURE_SAMPLES // 2
     sharp_hit = None
     for i in np.flatnonzero(valid):
         uv, radius = centres[i], radii[i]
-        disc_bounds = _pixel_bounds(cam, uv - radius, uv + radius)
+        padding = radius + 0.5
+        disc_bounds = _pixel_bounds(cam, uv - padding, uv + padding)
         if disc_bounds is None:
             continue
         v, u = disc_bounds
-        in_disc = (
-            (np.arange(u.start, u.stop) - uv[0])**2
-            + (np.arange(v.start, v.stop)[:, None] - uv[1])**2
-        ) <= radius**2
-        sphere_z = _ball_depth(_pixel_rays(inverse_intrinsics, v, u), camera_points[i])
-        visible = in_disc & (sphere_z < depth[disc_bounds])
+        pixel_u = np.arange(u.start, u.stop)
+        pixel_v = np.arange(v.start, v.stop)
+        sub_u = pixel_u[:, None] + sample_u
+        sub_v = pixel_v[:, None] + sample_v
+        distance_sq = (sub_u - uv[0])**2 + (sub_v[:, None] - uv[1])**2
+        scene_z = depth[disc_bounds]
+        centre = camera_points[i]
+        visible = (distance_sq <= radius**2) & (scene_z[..., None] > centre[2] - BALL_RADIUS)
+        # Exact sphere intersections are only needed where scene and ball depths overlap.
+        test_v, test_u, test_s = np.nonzero(
+            visible & (scene_z[..., None] <= centre[2] + BALL_RADIUS),
+        )
+        if test_v.size:
+            sub_z = _ball_surface_depth(
+                inverse_intrinsics, centre, sub_u[test_u, test_s], sub_v[test_v, test_s],
+                distance_sq[test_v, test_u, test_s] / radius**2,
+            )
+            visible[test_v, test_u, test_s] = sub_z < scene_z[test_v, test_u]
+        counts = np.count_nonzero(visible, axis=-1).astype(np.uint8)
         local_rows = slice(v.start - rows.start, v.stop - rows.start)
         local_columns = slice(u.start - columns.start, u.stop - columns.start)
-        coverage[local_rows, local_columns] += visible
+        coverage[local_rows, local_columns] += counts
         if i == sharp:
-            sharp_hit = disc_bounds, visible, sphere_z
+            centre_u, centre_v = np.rint(uv).astype(int)
+            selected = counts >= (samples + 1) // 2
+            if u.start <= centre_u < u.stop and v.start <= centre_v < v.stop:
+                selected[centre_v - v.start, centre_u - u.start] = True
+            rr, cc = np.nonzero(selected)
+            sharp_u, sharp_v = pixel_u[cc], pixel_v[rr]
+            fraction_sq = ((sharp_u - uv[0])**2 + (sharp_v - uv[1])**2) / radius**2
+            # For a rounded centre outside the disc, use the projected centre depth.
+            fraction_sq[(sharp_u == centre_u) & (sharp_v == centre_v)] = 0
+            surface_z = _ball_surface_depth(
+                inverse_intrinsics, centre, sharp_u, sharp_v, fraction_sq,
+            )
+            if test_v.size:
+                # A foreground edge can obscure the centre ray of a mostly visible pixel.
+                sample_depth = np.full(counts.shape, np.inf)
+                np.minimum.at(sample_depth, (test_v, test_u), sub_z)
+                use_sample = (surface_z >= scene_z[rr, cc]) & (counts[rr, cc] > samples // 2)
+                surface_z[use_sample] = sample_depth[rr[use_sample], cc[use_sample]]
+            nearer = surface_z < scene_z[rr, cc]
+            sharp_hit = sharp_v[nearer], sharp_u[nearer], surface_z[nearer]
 
     alpha = coverage[..., None].astype(np.uint16)
-    rgb[bounds] = ((rgb[bounds] * (_EXPOSURE_SAMPLES - alpha)
+    total = _EXPOSURE_SAMPLES * samples
+    rgb[bounds] = ((rgb[bounds] * (total - alpha)
                    + np.asarray(BALL_COLOR, dtype=np.uint16) * alpha)
-                  // _EXPOSURE_SAMPLES)
+                  + total // 2) // total
     # All exposure samples test against the static scene and player depths.
     if sharp_hit is not None:
-        sharp_bounds, sharp_visible, sharp_z = sharp_hit
-        depth[sharp_bounds][sharp_visible] = sharp_z[sharp_visible]
+        sharp_v, sharp_u, sharp_z = sharp_hit
+        depth[sharp_v, sharp_u] = sharp_z
 
 
 def render_frame(cam, background, ball_xyz, ball_vel, fps, players=None, shutter=0.5):
