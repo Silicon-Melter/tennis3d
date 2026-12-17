@@ -291,6 +291,10 @@ def _draw_ball(cam, inverse_intrinsics, origin, rgb, depth, positions):
     coverage = np.zeros((rows.stop - rows.start, columns.stop - columns.start), dtype=np.uint8)
     offsets = _subpixel_offsets(_BALL_GRID)
     sample_u, sample_v = (a.ravel() for a in np.meshgrid(offsets, offsets))
+    # Use a different position within each subpixel cell at each exposure time.
+    # For a stationary ball, the nine grids interleave into one finer grid.
+    phases = _subpixel_offsets(3) / _BALL_GRID
+    phase_u, phase_v = (a.ravel() for a in np.meshgrid(phases, phases))
     samples = _BALL_GRID**2
     sharp = _EXPOSURE_SAMPLES // 2
     sharp_hit = None
@@ -303,8 +307,8 @@ def _draw_ball(cam, inverse_intrinsics, origin, rgb, depth, positions):
         v, u = disc_bounds
         pixel_u = np.arange(u.start, u.stop)
         pixel_v = np.arange(v.start, v.stop)
-        sub_u = pixel_u[:, None] + sample_u
-        sub_v = pixel_v[:, None] + sample_v
+        sub_u = pixel_u[:, None] + sample_u + phase_u[i]
+        sub_v = pixel_v[:, None] + sample_v + phase_v[i]
         distance_sq = (sub_u - uv[0])**2 + (sub_v[:, None] - uv[1])**2
         scene_z = depth[disc_bounds]
         centre = camera_points[i]
