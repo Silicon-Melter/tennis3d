@@ -1,0 +1,11 @@
+{
+ "plan": "tennis-physics-robust",
+ "title": "Method B robustness: no bounce-free fits of bounced shots, trusted links between shots",
+ "base": "master",
+ "steps": [
+  {"id": "tests", "kind": "tests", "brief": "briefs/tests.md", "scope": ["tests/test_physics_robust.py"]},
+  {"id": "coder", "kind": "coder", "needs": ["tests"], "tests": "tests", "brief": "briefs/coder.md",
+   "scope": ["tennis3d/physics_fit.py"], "retries": 2, "timeout_min": 120},
+  {"id": "review", "kind": "review", "needs": ["coder"]}
+ ]
+}
