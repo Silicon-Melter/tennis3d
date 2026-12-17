@@ -1,0 +1,75 @@
+{
+ "plan": "tennis-lift2",
+ "title": "Method C: learned 2D-to-3D lifting trained on synthetic rallies, vs method B",
+ "base": "master",
+ "steps": [
+  {
+   "id": "tests",
+   "kind": "tests",
+   "brief": "briefs/tests.md",
+   "scope": [
+    "tests/test_lift_data.py",
+    "tests/test_lift.py"
+   ]
+  },
+  {
+   "id": "coder",
+   "kind": "coder",
+   "needs": [
+    "tests"
+   ],
+   "tests": "tests",
+   "brief": "briefs/coder.md",
+   "scope": [
+    "tennis3d/lift_data.py",
+    "tennis3d/lift.py",
+    "scripts/train_lift.py",
+    "scripts/eval_lift.py"
+   ],
+   "retries": 2,
+   "timeout_min": 90
+  },
+  {
+   "id": "gpuenv",
+   "kind": "cmd",
+   "needs": [
+    "coder"
+   ],
+   "res": "cpu",
+   "expect": "pass",
+   "run": "~/.venvs/tennis3d/bin/python -c \"import torch, transformers; assert torch.cuda.is_available(); print(torch.__version__, torch.cuda.get_device_name(1))\"",
+   "timeout_min": 10
+  },
+  {
+   "id": "train",
+   "kind": "cmd",
+   "needs": [
+    "gpuenv"
+   ],
+   "res": "gpu1",
+   "est_hours": 2,
+   "expect": "pass",
+   "run": "~/.venvs/tennis3d/bin/python scripts/train_lift.py --steps 40000 --batch 64 --workers 24 --out ~/tennis3d-runs/lift-v1 --device cuda --seed 0",
+   "timeout_min": 150
+  },
+  {
+   "id": "eval",
+   "kind": "cmd",
+   "needs": [
+    "train"
+   ],
+   "res": "gpu1",
+   "est_hours": 0.5,
+   "expect": "pass",
+   "run": "~/.venvs/tennis3d/bin/python scripts/eval_lift.py --ckpt ~/tennis3d-runs/lift-v1/last.pt --n 30 --seed 11000 --out ~/tennis3d-results/lift-eval",
+   "timeout_min": 45
+  },
+  {
+   "id": "review",
+   "kind": "review",
+   "needs": [
+    "eval"
+   ]
+  }
+ ]
+}
