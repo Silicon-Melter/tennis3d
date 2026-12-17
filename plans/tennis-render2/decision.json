@@ -1,6 +1,6 @@
 {
  "step": "tests",
  "verdict": "redo",
- "note": "retry after the worker's usage limit reset; brief unchanged",
- "at": "2026-12-17T10:09:49+0700"
+ "note": "Keep all current tests, and add one that tells camera-frame Z apart from distance along the ray: use a wide camera (f about 300 px, 320x180) aimed at the court, pick ground pixels within 20 px of the image corners (at least 3 of them, on the ground), and assert depth equals camera-frame Z of the ray-ground intersection within 0.5%; also assert that this Z differs from the ray length by more than 3% at those pixels so the test can tell them apart. Same for one off-centre net-body pixel.",
+ "at": "2026-12-17T10:23:53+0700"
 }
