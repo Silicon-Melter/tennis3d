@@ -12,3 +12,14 @@ Why short: 40k steps planned as 2 h without measuring throughput; data generatio
 The owner gave the Go for the full 40k-step run in the lead chat on 2026-12-17 ("Yes can you take my go here");
 the lead recorded it on the 3070 with `board-plan ok tennis-lift-full`. GPU 1 pinned with CUDA_VISIBLE_DEVICES=1,
 OMP_NUM_THREADS=1, 28 workers; time limit 8 h.
+
+### Result (accepted 2026-12-17 23:44)
+Trained 19:07–23:38 (4 h 32 min) on GPU 1, exit 0. Checkpoint 3070:~/tennis3d-runs/lift-v2/last.pt (sha256 f485c443...).
+Validation median RMSE: 0.87 m @4k, 0.53 @8k, 0.38 @12k, 0.32 @20k, 0.25 @28k, 0.22 @36k, 0.214 @40k (still falling ~4% per 4k).
+Eval, same 30 rallies (seed 11000): C median 0.182 m, p90 0.323, max 0.333, bounce 0.145 m, 61 missed, 0.009 s/rally.
+B: median 0.067, p90 0.106, max 0.461, bounce 0.028, 2 missed, 3.7 s/rally.
+C improved on all 30 rallies, but it beats B on only 1 of them.
+
+Finding: B is not reproducible. Same seeds, but its RMSE changed on 5 of 30 rallies between the two evals (11029: 0.658 → 0.116,
+11002: 0.288 → 0.461), so B's max/p90 depend on the run. The other 25 match to 1 mm. Fix in tennis-bench:
+deterministic multi-start, a test that runs the same rally twice, and a pinned regression rally 11029.

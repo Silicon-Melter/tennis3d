@@ -9,4 +9,4 @@ answering OpenAI's GPT-6.3 Astra tennis demo ("right tool for the job").
 
 **Next:** P1 simulator → P1b renderer → P2 physics (B), P3 depth (A), P4 learned (C) → P5 benchmark + demo + post. GPU steps run on the 3070, GPU 1.
 
-**Open questions for the owner:** none (full C run `tennis-lift-full` approved in chat 2026-12-17, running on 3070 GPU 1).
+**Open questions for the owner:** none. Method C full run done (median 0.182 m vs B 0.067 m); next plan tennis-bench.
