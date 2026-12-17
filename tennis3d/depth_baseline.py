@@ -118,12 +118,33 @@ def align_scale_shift(pred, target, mask):
         solution = np.linalg.lstsq(design, y, rcond=None)[0]
         return float(solution[0]), float(solution[1])
 
-    s, b = fit(x, y)
-    residual = np.abs(s * x + b - y)
-    keep = residual <= 3 * np.median(residual)
-    if keep.sum() >= 2:
-        s, b = fit(x[keep], y[keep])
-    return s, b
+    def refine(s, b, passes):
+        for _ in range(passes):
+            residual = np.abs(s * x + b - y)
+            keep = residual <= 3 * np.median(residual)
+            if keep.sum() < 2:
+                break
+            s, b = fit(x[keep], y[keep])
+        return s, b
+
+    def score(s, b):
+        return float(np.median(np.abs(s * x + b - y)))
+
+    # Candidate 1: plain least squares, then the two-pass trimming (iterated a few more times).
+    # Candidate 2 starts from a median-of-pair-slopes seed so heavy outlier contamination
+    # cannot ruin the first pass. The candidate with the smaller median residual wins.
+    best = refine(*fit(x, y), 6)
+    rng = np.random.default_rng(0)
+    m = min(x.size, 4000)
+    i, j = rng.integers(0, x.size, m), rng.integers(0, x.size, m)
+    ok = np.abs(x[i] - x[j]) > 1e-9
+    if ok.any():
+        s2 = float(np.median((y[i] - y[j])[ok] / (x[i] - x[j])[ok]))
+        b2 = float(np.median(y - s2 * x))
+        cand = refine(s2, b2, 6)
+        if score(*cand) < score(*best):
+            best = cand
+    return best
 
 
 def ball_radius_px(cam, xyz_est_or_gt) -> np.ndarray:

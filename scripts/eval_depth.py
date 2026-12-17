@@ -105,7 +105,7 @@ def main():
             print(f"loading {name} ...", flush=True)
             models[name] = load_model(name, device=args.device, fp16=True)
 
-    method_names = [f"{m}:{v}" for m in models for v in VARIANTS] + ["B"]
+    method_names = [f"{v}:{m}" for m in models for v in VARIANTS] + ["B"]
     results = []
     seconds = {name: [] for name in method_names}
     examples_saved = 0
@@ -141,7 +141,7 @@ def main():
         z_true_all = gt @ cam.R[2] + cam.t[2]
         true_uv_all = cam.project(gt)
 
-        est = {f"{m}:{v}": np.full((n_frames, 3), np.nan) for m in models for v in VARIANTS}
+        est = {f"{v}:{m}": np.full((n_frames, 3), np.nan) for m in models for v in VARIANTS}
         times = {m: [] for m in models}
         diag = {m: [] for m in models}
 
@@ -161,7 +161,7 @@ def main():
                         lambda _j, d=depth: d, uv_f, cal, radius_all[f:f + 1], mode=mode,
                         align=align, precomputed=(plane, mask),
                     )
-                    est[f"{mname}:{vname}"][f] = xyz[0]
+                    est[f"{vname}:{mname}"][f] = xyz[0]
 
                 # Does the network see the ball? Raw depth at the true ball pixel.
                 record = {
@@ -203,7 +203,7 @@ def main():
         fa = np.array(frames, dtype=int)
         for name, e in est.items():
             m = rally_metrics(e[fa], gt[fa], cam, cal)
-            m["sec_per_frame"] = float(np.mean(times[name.split(":")[0]])) if frames else float("nan")
+            m["sec_per_frame"] = float(np.mean(times[name.split(":", 1)[1]])) if frames else float("nan")
             entry["methods"][name] = m
         m = rally_metrics(est_b[fa], gt[fa], cam, cal)
         m["sec_per_frame"] = b_seconds
