@@ -43,7 +43,7 @@
   },
   {
    "what": "P4 method C: learned lifting, 2 h training on 3070 GPU 1 (waits for owner Go)",
-   "plan": "tennis-lift2",
+   "plan": "tennis-lift3",
    "status": "next"
   },
   [
