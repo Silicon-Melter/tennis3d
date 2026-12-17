@@ -39,7 +39,7 @@
   {
    "what": "P3 method A: zero-shot monocular depth vs B (GPU eval on 3070)",
    "plan": "tennis-depth6",
-   "status": "next"
+   "status": "done"
   },
   {
    "what": "P4 method C: learned lifting, 2 h training on 3070 GPU 1 (waits for owner Go)",
