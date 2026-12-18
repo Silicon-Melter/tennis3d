@@ -13,10 +13,19 @@ def fit(uv, conf, cam_or_kp, fps, events=None, *, img_size, net_kp_uv, hit_times
 
     Detections (N, 2), court keypoints (14, 2), net keypoints (3, 2), and
     img_size (width, height) are in pixels. Confidences have shape (N,), fps
-    is in Hz, and hit times are in seconds.
+    is in Hz, and hit times have shape (H,) in seconds. If hit_times is None,
+    use the hit events. Fitted contact positions are in metres.
     """
     if isinstance(cam_or_kp, Camera):
         raise ValueError("method H requires image keypoints in place of a Camera")
+    if hit_times is None and events is not None:
+        events = tuple(events)
+
+    xyz = lift.reconstruct(
+        uv, conf, cam_or_kp, fps, events, img_size=img_size, net_kp_uv=net_kp_uv,
+        hit_times=hit_times, model=model,
+    )
+    cam = calibrate(cam_or_kp, *img_size, net_kp_uv)
     if hit_times is None:
         hit_times = []
         for event in () if events is None else events:
@@ -25,12 +34,6 @@ def fit(uv, conf, cam_or_kp, fps, events=None, *, img_size, net_kp_uv, hit_times
             )
             if kind == "hit":
                 hit_times.append(time)
-
-    xyz = lift.reconstruct(
-        uv, conf, cam_or_kp, fps, events, img_size=img_size, net_kp_uv=net_kp_uv,
-        hit_times=hit_times, model=model,
-    )
-    cam = calibrate(cam_or_kp, *img_size, net_kp_uv)
     return physics_fit.fit_rally(uv, conf, cam, fps, hit_times, init_xyz=xyz)
 
 

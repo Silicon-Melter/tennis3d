@@ -148,7 +148,7 @@ def _ballistic_seed(hit, times, pixels, cam):
 
 
 def _guided_start(hit, times, xyz, params):
-    """Build a launch state in SI units from (N, 3) positions and (N,) times."""
+    """Build a (10,) launch state in SI units from (N, 3) metres and (N,) seconds."""
     finite = np.isfinite(xyz).all(axis=1)
     if finite.sum() < 6:
         return None
@@ -308,7 +308,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         residual = projected - target + np.minimum(depth - 0.001, 0) * 1000
         return residual, endpoint
 
-    def solve(start, mask, dt, budget, tolerance, coarse=False, height=None):
+    def solve(start, mask, dt, budget, tolerance, coarse=False, height=None, loss_scale=2):
         query, target = times[mask], pixels[mask]
         weights = np.sqrt((conf * preweight**2 if coarse else conf)[mask, None])
         end_link = link is not None and link[0] == "end"
@@ -332,7 +332,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
             lo[3], hi[3] = height - 1e-5, height + 1e-5
         return least_squares(
             residual, start, bounds=(lo, hi), x_scale=scale,
-            loss=_soft_l1, f_scale=2, max_nfev=budget,
+            loss=_soft_l1, f_scale=loss_scale, max_nfev=budget,
             ftol=tolerance, xtol=tolerance, gtol=tolerance, diff_step=1e-5,
         )
 
@@ -376,6 +376,12 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         return _Solution(None, mask)
 
     if initial is not None:
+        if link is None:
+            # The ballistic guess ignores drag and spin. Allow larger residuals
+            # in the first solve so it can use detections across the flight.
+            initial = solve(
+                initial, coarse_mask, coarse_dt, 45, 1e-8, coarse=True, loss_scale=8,
+            ).x
         return refine(initial)
 
     starts = [scored_start(state, coarse_dt)
@@ -484,9 +490,10 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
     """Fit ball positions in metres from detections in pixels and hit times in seconds.
 
     Detections have shape (N, 2) and confidences (N,). Frame i is sampled at
-    i / fps seconds. Audio hit times partition the frames and constrain each
-    fitted launch time to within 30 milliseconds. Optional init_xyz gives
-    (N, 3) starting positions in metres and may include NaN rows.
+    i / fps seconds. Audio hit times (H,) partition the frames and constrain
+    each fitted launch time to within 30 milliseconds. Optional init_xyz gives
+    (N, 3) starting positions in metres and may include NaN rows. Each shot
+    with guidance enabled records one guided fit or fallback in FIT_STATS.
     By default, prefer a ground contact before the next hit and use consistent
     neighbouring positions to refine the fits. Set assume_bounce=False for volleys.
     """
@@ -617,7 +624,8 @@ def reconstruct(uv, conf, cam_or_kp, fps, events=None, *, img_size=None,
                 net_kp_uv=None, hit_times=None, init_xyz=None) -> np.ndarray:
     """Return (N, 3) positions in metres from (N, 2) detections in pixels.
 
-    Use a Camera or image keypoints in pixels and hit times in seconds.
+    Use (N,) confidences, fps in Hz, and hit times (H,) in seconds. Supply a
+    Camera or court (14, 2) and optional net (3, 2) keypoints in pixels.
     Optional init_xyz supplies (N, 3) starting positions in metres.
     """
     if isinstance(cam_or_kp, Camera):
