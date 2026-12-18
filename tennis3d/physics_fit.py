@@ -16,6 +16,10 @@ from .court import is_in
 from .physics import G, BallParams, _interpolate, bounce, simulate_flight
 
 
+FIT_STATS = {"guided": 0, "fallback": 0}
+_VELOCITY_LIMIT = 200.0
+
+
 @dataclass
 class ShotFit:
     """Hit/contact times in seconds, positions in m, velocity in m/s, spin in rad/s."""
@@ -143,6 +147,24 @@ def _ballistic_seed(hit, times, pixels, cam):
     return np.r_[hit, state, np.zeros(3)]
 
 
+def _guided_start(hit, times, xyz, params):
+    """Build a (10,) launch state in SI units from (N, 3) metres and (N,) seconds."""
+    finite = np.isfinite(xyz).all(axis=1)
+    if finite.sum() < 6:
+        return None
+    positions = xyz[finite]
+    elapsed = times[finite] - hit
+    prefix = np.argmin(positions[:, 2]) + 1
+    if prefix >= 6:
+        positions, elapsed = positions[:prefix], elapsed[:prefix]
+    gravity = elapsed[:, None]**2 * np.array([0, 0, -G / 2])
+    design = np.column_stack((np.ones(len(elapsed)), elapsed))
+    pos, vel = np.linalg.lstsq(design, positions - gravity, rcond=None)[0]
+    pos[2] = max(pos[2], params.radius)
+    vel = np.clip(vel, -_VELOCITY_LIMIT, _VELOCITY_LIMIT)
+    return np.r_[hit, pos, vel, np.zeros(3)]
+
+
 def _initial_states(hit, times, pixels, cam, params, previous):
     times, pixels, candidates = _track_seeds(times, pixels)
     origin, rays = cam.ray(pixels)
@@ -251,7 +273,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
               bounce_before=None, initial=None, link=None):
     """Fit a shot from pixel observations at times in seconds."""
     end = times[-1]
-    limits = np.repeat([200.0, 4000.0], 3)
+    limits = np.repeat([_VELOCITY_LIMIT, 4000.0], 3)
     lower = np.r_[hit - 0.03, -np.inf, -np.inf, params.radius, -limits]
     upper = np.r_[hit + 0.03, np.full(3, np.inf), limits]
     scale = np.array([0.02, 2, 5, 1, 5, 20, 5, 150, 150, 150])
@@ -300,7 +322,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
             if link is not None:
                 point = endpoint if end_link else _at_audio(state, hit, params, dt)
                 return np.r_[track, audio, 6 * (point - link[1])]
-            if previous is not None and (coarse or noise > 0.65):
+            if previous is not None and (noise > 0.65 or (coarse and initial is None)):
                 at_audio = state[1:4] + (hit - state[0]) * state[4:7]
                 return np.r_[track, audio, 1.5 * (at_audio - previous)]
             return np.r_[track, audio]
@@ -354,7 +376,24 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         return _Solution(None, mask)
 
     if initial is not None:
-        return refine(initial)
+        if link is not None:
+            return refine(initial)
+        # Check the launch before a bounce or drag errors can accumulate.
+        # A seed far from the early track can converge to a spurious flight.
+        early = times <= hit + 0.2
+        if early.sum() >= 6:
+            residual, _ = errors(initial, times[early], pixels[early], coarse_dt)
+            if np.median(np.linalg.norm(residual, axis=1)) > 0.08 * cam.width:
+                return _Solution(None, np.zeros(len(times), dtype=bool))
+        # Fit the whole track before rejecting outliers: a ballistic start
+        # can be many pixels off before accounting for drag and spin.
+        state = solve(initial, coarse_mask, refine_dt, 65, 1e-9, coarse=True).x
+        residual, _ = errors(state, times, pixels, dt)
+        mask = np.linalg.norm(residual, axis=1) <= 8
+        # A low RMS on a short stretch can hide a fit to the wrong flight.
+        if mask.sum() < 6 or preweight[mask].sum() < 0.9 * preweight.sum():
+            return _Solution(None, mask)
+        return measured(state, mask, residual)
 
     starts = [scored_start(state, coarse_dt)
               for state in _initial_states(hit, times, pixels, cam, params, previous)]
@@ -458,11 +497,14 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
 
 
 def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams | None = None,
-              *, assume_bounce=True) -> FitResult:
+              *, assume_bounce=True, init_xyz=None) -> FitResult:
     """Fit ball positions in metres from detections in pixels and hit times in seconds.
 
-    Frame i is sampled at i / fps seconds. Audio hit times partition the input
-    frames and constrain each fitted launch time to within 30 milliseconds.
+    Detections have shape (N, 2) and confidences (N,). Frame i is sampled at
+    i / fps seconds. Audio hit times (H,) partition the frames and constrain
+    each fitted launch time to within 30 milliseconds. Optional init_xyz gives
+    (N, 3) starting positions in metres and may include NaN rows. Each shot
+    with guidance enabled records one guided fit or fallback in FIT_STATS.
     By default, prefer a ground contact before the next hit and use consistent
     neighbouring positions to refine the fits. Set assume_bounce=False for volleys.
     """
@@ -470,6 +512,10 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
         raise ValueError("fps must be positive and finite")
     params = BallParams() if params is None else params
     uv, conf = np.asarray(uv, dtype=float), np.asarray(conf, dtype=float)
+    if init_xyz is not None:
+        init_xyz = np.asarray(init_xyz, dtype=float)
+        if init_xyz.shape != (len(uv), 3):
+            raise ValueError("init_xyz must have shape (N, 3) for N detection frames")
     hits = np.sort(np.asarray(hit_times, dtype=float))
     if not np.isfinite(hits).all():
         raise ValueError("hit times must be finite")
@@ -511,8 +557,24 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
     solutions, endpoints, bounced = [], [], []
     previous = None
     for index in range(len(hits)):
-        solution = fit(index, previous)
-        endpoint, contact = boundary(index, solution)
+        if init_xyz is None:
+            solution = fit(index, previous)
+            endpoint, contact = boundary(index, solution)
+        else:
+            frames = slice(edges[index], stops[index])
+            start = _guided_start(hits[index], times[frames], init_xyz[frames], params)
+            solution = fit(index, previous, initial=start) if start is not None else None
+            if solution is not None and solution.state is not None and solution.rms <= 3:
+                endpoint, contact = boundary(index, solution)
+                guided = contact or not assume_bounce or index == len(hits) - 1
+            else:
+                guided = False
+            if guided:
+                FIT_STATS["guided"] += 1
+            else:
+                solution = fit(index, previous)
+                endpoint, contact = boundary(index, solution)
+                FIT_STATS["fallback"] += 1
         solutions.append(solution)
         endpoints.append(endpoint)
         bounced.append(contact)
@@ -570,8 +632,13 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
 
 
 def reconstruct(uv, conf, cam_or_kp, fps, events=None, *, img_size=None,
-                net_kp_uv=None, hit_times=None) -> np.ndarray:
-    """Return metric frame positions using a Camera or court keypoints in pixels."""
+                net_kp_uv=None, hit_times=None, init_xyz=None) -> np.ndarray:
+    """Return (N, 3) positions in metres from (N, 2) detections in pixels.
+
+    Use (N,) confidences, fps in Hz, and hit times (H,) in seconds. Supply a
+    Camera or court (14, 2) and optional net (3, 2) keypoints in pixels.
+    Optional init_xyz supplies (N, 3) starting positions in metres.
+    """
     if isinstance(cam_or_kp, Camera):
         cam = cam_or_kp
     else:
@@ -587,7 +654,7 @@ def reconstruct(uv, conf, cam_or_kp, fps, events=None, *, img_size=None,
                 )
                 if kind == "hit":
                     hit_times.append(time)
-    return fit_rally(uv, conf, cam, fps, hit_times).xyz
+    return fit_rally(uv, conf, cam, fps, hit_times, init_xyz=init_xyz).xyz
 
 
 def fitted_bounces(result: FitResult) -> np.ndarray:
