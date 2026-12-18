@@ -1,0 +1,14 @@
+{
+ "plan": "tennis-bench3",
+ "title": "Noise-scaled hybrid acceptance and the final benchmark with the 120k-step C",
+ "base": "master",
+ "steps": [
+  {"id": "tests", "kind": "tests", "brief": "briefs/tests.md",
+   "scope": ["tests/test_pixel_noise.py", "tests/test_guided_threshold.py"]},
+  {"id": "coder", "kind": "coder", "needs": ["tests"], "tests": "tests", "brief": "briefs/coder.md",
+   "scope": ["tennis3d/physics_fit.py", "tennis3d/bench.py"], "retries": 2, "timeout_min": 90},
+  {"id": "bench", "kind": "cmd", "needs": ["coder"], "res": "cpu", "timeout_min": 150, "expect": "pass",
+   "run": "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ~/.venvs/tennis3d/bin/python -m tennis3d.bench --ckpt ~/tennis3d-runs/lift-v3/last.pt --n 30 --seed 11000 --out ~/tennis3d-results/bench-v2 --procs 12 --conditions full"},
+  {"id": "review", "kind": "review", "needs": ["bench"]}
+ ]
+}
