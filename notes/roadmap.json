@@ -51,6 +51,11 @@
       "plan": "tennis-lift-full",
       "status": "done"
     },
+    {
+      "what": "P4c method C 120k-step run (3070 GPU 1, ~14 h)",
+      "plan": "tennis-lift-long",
+      "status": "now"
+    },
     [
       "later",
       "P5 benchmark table, real-clip demo video, post draft (tennis-bench)",
