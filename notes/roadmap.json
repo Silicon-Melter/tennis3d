@@ -57,9 +57,14 @@
       "status": "now"
     },
     {
-      "what": "P5a hybrid C\u2192B + B/C/H benchmark across noise + regression tests",
+      "what": "P5a hybrid C\u2192B + benchmark: H 0.064 m (B 0.067, C 0.182), 2\u00d7 faster than B",
       "plan": "tennis-bench2",
-      "status": "now"
+      "status": "done"
+    },
+    {
+      "what": "P5a' adaptive guide threshold + bench rerun on 120k C",
+      "plan": "tennis-bench3",
+      "status": "next"
     },
     [
       "later",
