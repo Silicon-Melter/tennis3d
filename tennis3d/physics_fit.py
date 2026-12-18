@@ -308,7 +308,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         residual = projected - target + np.minimum(depth - 0.001, 0) * 1000
         return residual, endpoint
 
-    def solve(start, mask, dt, budget, tolerance, coarse=False, height=None, loss_scale=2):
+    def solve(start, mask, dt, budget, tolerance, coarse=False, height=None):
         query, target = times[mask], pixels[mask]
         weights = np.sqrt((conf * preweight**2 if coarse else conf)[mask, None])
         end_link = link is not None and link[0] == "end"
@@ -322,7 +322,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
             if link is not None:
                 point = endpoint if end_link else _at_audio(state, hit, params, dt)
                 return np.r_[track, audio, 6 * (point - link[1])]
-            if previous is not None and (coarse or noise > 0.65):
+            if previous is not None and (noise > 0.65 or (coarse and initial is None)):
                 at_audio = state[1:4] + (hit - state[0]) * state[4:7]
                 return np.r_[track, audio, 1.5 * (at_audio - previous)]
             return np.r_[track, audio]
@@ -332,7 +332,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
             lo[3], hi[3] = height - 1e-5, height + 1e-5
         return least_squares(
             residual, start, bounds=(lo, hi), x_scale=scale,
-            loss=_soft_l1, f_scale=loss_scale, max_nfev=budget,
+            loss=_soft_l1, f_scale=2, max_nfev=budget,
             ftol=tolerance, xtol=tolerance, gtol=tolerance, diff_step=1e-5,
         )
 
@@ -376,13 +376,24 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         return _Solution(None, mask)
 
     if initial is not None:
-        if link is None:
-            # The ballistic guess ignores drag and spin. Allow larger residuals
-            # in the first solve so it can use detections across the flight.
-            initial = solve(
-                initial, coarse_mask, coarse_dt, 45, 1e-8, coarse=True, loss_scale=8,
-            ).x
-        return refine(initial)
+        if link is not None:
+            return refine(initial)
+        # Check the launch before a bounce or drag errors can accumulate.
+        # A seed far from the early track can converge to a spurious flight.
+        early = times <= hit + 0.2
+        if early.sum() >= 6:
+            residual, _ = errors(initial, times[early], pixels[early], coarse_dt)
+            if np.median(np.linalg.norm(residual, axis=1)) > 0.08 * cam.width:
+                return _Solution(None, np.zeros(len(times), dtype=bool))
+        # Fit the whole track before rejecting outliers: a ballistic start
+        # can be many pixels off before accounting for drag and spin.
+        state = solve(initial, coarse_mask, refine_dt, 65, 1e-9, coarse=True).x
+        residual, _ = errors(state, times, pixels, dt)
+        mask = np.linalg.norm(residual, axis=1) <= 8
+        # A low RMS on a short stretch can hide a fit to the wrong flight.
+        if mask.sum() < 6 or preweight[mask].sum() < 0.9 * preweight.sum():
+            return _Solution(None, mask)
+        return measured(state, mask, residual)
 
     starts = [scored_start(state, coarse_dt)
               for state in _initial_states(hit, times, pixels, cam, params, previous)]
