@@ -9,4 +9,4 @@ answering OpenAI's GPT-6.3 Astra tennis demo ("right tool for the job").
 
 **Next:** P1 simulator → P1b renderer → P2 physics (B), P3 depth (A), P4 learned (C) → P5 benchmark + demo + post. GPU steps run on the 3070, GPU 1.
 
-**Open questions for the owner:** none. C 120k done (0.121 m); tennis-bench3 (noise-scaled hybrid threshold + final bench on 120k C) running on 3070.
+**Open questions for the owner:** none. Final benchmark merged (#9): H 0.064 m, B 0.067, C(120k) 0.121, A+ ~6.5 m. Next: demo video + post draft (P5b).
