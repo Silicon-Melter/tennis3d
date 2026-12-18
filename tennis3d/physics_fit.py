@@ -91,6 +91,28 @@ def _on_plane(origin, ray, z):
     return origin + distance * ray if distance > 0 else None
 
 
+def pixel_noise(uv, fps: float) -> float:
+    """Estimate per-axis Gaussian noise in pixels from an (N, 2) pixel track.
+
+    Frames are uniformly sampled at fps frames per second. Missing rows may
+    contain NaNs. Return NaN if no seven consecutive frames are finite.
+    """
+    uv = np.asarray(uv, dtype=float)
+    if len(uv) < 7:
+        return float("nan")
+    windows = np.lib.stride_tricks.sliding_window_view(uv, 7, axis=0)
+    finite = np.isfinite(windows).all(axis=(1, 2))
+    if not finite.any():
+        return float("nan")
+
+    # A common time step of 1/fps leaves the quadratic fit weights unchanged.
+    # Subtract the fitted center value from the observed center. The center
+    # leverage is 7/21, so the residual variance is (1 - 7/21) times noise variance.
+    weights = np.array([2, -3, -6, 14, -6, -3, 2]) / 21
+    residuals = windows[finite] @ weights
+    return float(1.4826 * np.median(np.abs(residuals)) / np.sqrt(1 - 7 / 21))
+
+
 def _track_deviation(times, pixels):
     """Return local straight-line errors and a pixel allowance for fast motion."""
     indices = np.arange(len(times))
@@ -505,6 +527,9 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
     each fitted launch time to within 30 milliseconds. Optional init_xyz gives
     (N, 3) starting positions in metres and may include NaN rows. Each shot
     with guidance enabled records one guided fit or fallback in FIT_STATS.
+    Guided fits must have a reprojection RMS within the larger of 3 pixels and
+    1.5 times the shot's estimated per-axis pixel noise. If the estimate is
+    unavailable, the limit is 3 pixels.
     By default, prefer a ground contact before the next hit and use consistent
     neighbouring positions to refine the fits. Set assume_bounce=False for volleys.
     """
@@ -564,7 +589,9 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
             frames = slice(edges[index], stops[index])
             start = _guided_start(hits[index], times[frames], init_xyz[frames], params)
             solution = fit(index, previous, initial=start) if start is not None else None
-            if solution is not None and solution.state is not None and solution.rms <= 3:
+            noise = pixel_noise(uv[frames], fps)
+            limit = 3.0 if np.isnan(noise) else max(3.0, 1.5 * noise)
+            if solution is not None and solution.state is not None and solution.rms <= limit:
                 endpoint, contact = boundary(index, solution)
                 guided = contact or not assume_bounce or index == len(hits) - 1
             else:
