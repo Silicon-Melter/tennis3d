@@ -20,6 +20,12 @@ Eval, same 30 rallies (seed 11000): C median 0.182 m, p90 0.323, max 0.333, boun
 B: median 0.067, p90 0.106, max 0.461, bounce 0.028, 2 missed, 3.7 s/rally.
 C improved on all 30 rallies, but it beats B on only 1 of them.
 
-Finding: B is not reproducible. Same seeds, but its RMSE changed on 5 of 30 rallies between the two evals (11029: 0.658 → 0.116,
-11002: 0.288 → 0.461), so B's max/p90 depend on the run. The other 25 match to 1 mm. Fix in tennis-bench:
-deterministic multi-start, a test that runs the same rally twice, and a pinned regression rally 11029.
+Finding: B differed on 5 of 30 rallies between the two evals. **Corrected 2026-12-18:** this is mostly not nondeterminism.
+The tennis-lift3 eval ran in a worktree made before PR #5 (tennis-physics-robust) was merged, so it scored the
+**old** B. On the Pi, the old code (6f763de) reproduces the old 3070 numbers exactly (11029 0.6581, 11011 0.1239), and the current code reproduces the new ones
+(11029 0.116, 11011 0.0957, 11017 0.1187, 11022 0.0712). So 4 of the 5 changes are the #5 fix, and rally 11029 is the
+discriminating regression rally #5 lacked (old 0.658 m -> new 0.116 m).
+The remaining real effect: rally 11002 with the current code gives 0.461 m on the 3070 (x86) and 0.2885 m on the Pi (ARM).
+That is a platform floating-point difference on one hard rally. B is stable on the Pi under pixel perturbations of 1e-9 to 1e-3 px,
+and BLAS thread count (1 vs 4) changes nothing.
+Lesson: an eval that compares against a method must run on master, not on a plan branch cut before that method's latest merge.

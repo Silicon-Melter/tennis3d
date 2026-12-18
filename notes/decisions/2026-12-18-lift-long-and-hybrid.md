@@ -12,3 +12,8 @@ Decision (owner, in the lead chat: "As you recommend"):
 
 Why not only more training: C misses 61 bounces (B misses 2). A regressor that outputs one position per frame
 smooths the bounce kink, and more steps reduce that but do not remove it.
+
+Correction (same day): "B is not reproducible" in the tennis-lift-full report was wrong. The earlier eval used pre-#5 B
+(see 2026-12-17-method-c-result.md). tennis-bench therefore drops "make B deterministic" and instead adds:
+- a pinned regression test on rally 11029 (old B 0.658 m, current B 0.116 m);
+- a note that rally 11002 differs between x86 and ARM.
