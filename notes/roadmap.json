@@ -52,9 +52,9 @@
       "status": "done"
     },
     {
-      "what": "P4c method C 120k-step run (3070 GPU 1, ~14 h)",
+      "what": "P4c method C 120k steps: median 0.121 m (40k 0.182, B 0.067)",
       "plan": "tennis-lift-long",
-      "status": "now"
+      "status": "done"
     },
     {
       "what": "P5a hybrid C\u2192B + benchmark: H 0.064 m (B 0.067, C 0.182), 2\u00d7 faster than B",
@@ -64,7 +64,7 @@
     {
       "what": "P5a' adaptive guide threshold + bench rerun on 120k C",
       "plan": "tennis-bench3",
-      "status": "next"
+      "status": "now"
     },
     [
       "later",

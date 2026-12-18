@@ -17,3 +17,9 @@ Correction (same day): "B is not reproducible" in the tennis-lift-full report wa
 (see 2026-12-17-method-c-result.md). tennis-bench therefore drops "make B deterministic" and instead adds:
 - a pinned regression test on rally 11029 (old B 0.658 m, current B 0.116 m);
 - a note that rally 11002 differs between x86 and ARM.
+
+## Result of tennis-lift-long (accepted 2026-12-19 03:30)
+120k steps, 13:06–03:21 (14 h 15 min), exit 0. Checkpoint 3070:~/tennis3d-runs/lift-v3/last.pt (sha256 11eca4b0...).
+Validation median 0.133 m (forecast 0.115–0.133). Test (seed 11000): C median 0.121 m, p90 0.207, max 0.259,
+bounce 0.115 m, 33 missed bounces (40k: 0.182 m, 61 missed). B is identical with BLAS pinned to one thread.
+3× compute gave 33% less error; C is still 1.8× worse than B.
