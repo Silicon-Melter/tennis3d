@@ -56,9 +56,14 @@
       "plan": "tennis-lift-long",
       "status": "now"
     },
+    {
+      "what": "P5a hybrid C\u2192B + B/C/H benchmark across noise + regression tests",
+      "plan": "tennis-bench",
+      "status": "now"
+    },
     [
       "later",
-      "P5 benchmark table, real-clip demo video, post draft (tennis-bench)",
+      "P5b demo video, real-clip front end, LinkedIn post draft",
       ""
     ]
   ],
