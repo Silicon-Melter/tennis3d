@@ -1,0 +1,16 @@
+{
+ "plan": "tennis-bench",
+ "title": "Hybrid C→B, the B/C/H benchmark across noise settings, and regression tests",
+ "base": "master",
+ "steps": [
+  {"id": "tests", "kind": "tests", "brief": "briefs/tests.md",
+   "scope": ["tests/test_hybrid.py", "tests/test_physics_regression.py", "tests/test_lift_reconstruct.py",
+             "tests/test_bench.py", "tests/test_call_metrics.py"]},
+  {"id": "coder", "kind": "coder", "needs": ["tests"], "tests": "tests", "brief": "briefs/coder.md",
+   "scope": ["tennis3d/physics_fit.py", "tennis3d/hybrid.py", "tennis3d/metrics.py", "tennis3d/bench.py"],
+   "retries": 2, "timeout_min": 120},
+  {"id": "bench", "kind": "cmd", "needs": ["coder"], "res": "cpu", "timeout_min": 150, "expect": "pass",
+   "run": "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ~/.venvs/tennis3d/bin/python -m tennis3d.bench --ckpt ~/tennis3d-runs/lift-v2/last.pt --n 30 --seed 11000 --out ~/tennis3d-results/bench-v1 --procs 4 --conditions full"},
+  {"id": "review", "kind": "review", "needs": ["bench"]}
+ ]
+}
