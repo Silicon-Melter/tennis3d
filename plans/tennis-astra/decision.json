@@ -1,0 +1,6 @@
+{
+ "step": "coder",
+ "verdict": "redo",
+ "note": "The 3 px calibration bound is right; the code has a real defect. On the test's own clip (lead ran it): the 14 court keypoints are within 0.1-1.1 px of the truth, the net CENTRE point is 0.4 px off, but the two net POST points are 7.5 and 10.8 px off. That gives calibration_error 3.05 px and, worse, B RMSE 1.35 m against the truth (the test asserts < 0.3 m right after). Fix the net snapping: after the court homography is refined, predict each net-top point from the ground point below it (x = \u00b1NET_POST_X or 0, y = 0) and search only vertically above it for the tape's top edge (the dark-to-light or light-to-dark transition of the white tape band), in a narrow column, with sub-pixel refinement. If a net point's snap is not confident, keep it unsnapped or drop the net points from calibration, whichever gives the lower calibration error. Also: the detection rate on the mp4 clip is 69% (62/90). It is not asserted in this test, but check that mp4 compression does not break the colour test.",
+ "at": "2026-12-19T15:40:42+0700"
+}
