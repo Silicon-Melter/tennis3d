@@ -45,8 +45,8 @@ class FitResult:
     _contacts: list = field(default_factory=list, init=False, repr=False)
 
 
-def _trajectory(state, times, end, params, dt):
-    """Sample the simulator's piecewise flights and collect contact states."""
+def _trajectory(state, times, end, params, dt, *, stop_at_second_contact=False):
+    """Sample piecewise flights, optionally ending play after one rebound."""
     hit = state[0]
     pos, vel, spin = state[1:4], state[4:7], state[7:]
     samples = np.empty((len(times), 3))
@@ -61,11 +61,14 @@ def _trajectory(state, times, end, params, dt):
         landed = positions[-1, 2] == params.radius and velocities[-1, 2] <= 0
         last = np.searchsorted(times, stop, side="right") if landed else len(times)
         if last > first:
-            if len(local) == 1:
+            if local[0] == local[-1]:
                 samples[first:last] = positions[0]
             else:
                 queries = times[first:last] - start
-                right = np.clip(np.searchsorted(local, queries, side="right"), 1, len(local) - 1)
+                # A ground event can round to the time of the preceding
+                # step. Keep the positive-length interval for interpolation.
+                last_step = np.searchsorted(local, local[-1], side="left")
+                right = np.clip(np.searchsorted(local, queries, side="right"), 1, last_step)
                 left = right - 1
                 h = local[right] - local[left]
                 fraction = (queries - local[left]) / h
@@ -77,8 +80,11 @@ def _trajectory(state, times, end, params, dt):
             break
         pos = positions[-1]
         contacts.append((stop, pos))
+        if stop >= end or stop <= start or (stop_at_second_contact and len(contacts) == 2):
+            samples[last:] = pos
+            break
         vel, spin = bounce(velocities[-1], spin, params)
-        if stop >= end or vel[2] <= 1e-6 or stop <= start:
+        if vel[2] <= 1e-6:
             samples[last:] = pos
             break
         first, start = last, stop
@@ -293,7 +299,7 @@ class _Solution:
 
 
 def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
-              bounce_before=None, initial=None, link=None):
+              bounce_before=None, initial=None, link=None, single_shot=False):
     """Fit a shot from pixel observations at times in seconds."""
     end = times[-1]
     limits = np.repeat([_VELOCITY_LIMIT, 4000.0], 3)
@@ -317,7 +323,9 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         if at_end:
             query = np.r_[query, bounce_before]
         horizon = bounce_before if at_end else end + terminal
-        xyz, contacts = _trajectory(state, query, horizon, params, dt)
+        xyz, contacts = _trajectory(
+            state, query, horizon, params, dt, stop_at_second_contact=single_shot,
+        )
         endpoint = xyz[-1] if at_end else None
         if at_end:
             xyz, query = xyz[:-1], query[:-1]
@@ -362,9 +370,13 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
     coarse_mask = np.ones(len(times), dtype=bool)
     if terminal and len(times) > 6 and end - hit > 1:
         coarse_mask[-1] = False
-    coarse_dt = 0.004
+    # Independent windows use larger steps during the search. Final residuals
+    # and the net-crossing check use the 2 ms trajectory.
+    coarse_dt = 0.008 if single_shot else 0.004
     dt = 0.002
-    refine_dt = 0.004 if (bounce_before is not None or link is not None) and noise > 0.65 else dt
+    refine_dt = 0.004 if noise > 0.65 and (
+        bounce_before is not None or link is not None or single_shot
+    ) else dt
 
     def has_contact(state, step=dt):
         duration = bounce_before - state[0]
@@ -437,7 +449,9 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
     state = best.x
     residual, _ = errors(state, times, pixels, dt)
     residual = np.linalg.norm(residual, axis=1)
-    _, contacts = _trajectory(state, times[:0], end, params, dt)
+    _, contacts = _trajectory(
+        state, times[:0], end, params, dt, stop_at_second_contact=single_shot,
+    )
     if not contacts and noise < 0.35 and 1e-5 < np.median(residual) < 0.18:
         # Short flights can have nearly indistinguishable reprojections at
         # several depths. Explore other depths before releasing all variables.
@@ -544,13 +558,13 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
 
 
 def _fit_window(times, uv, conf, indices, hit, cam, params, previous, terminal, *,
-                bounce_before=None, initial=None, link=None):
+                bounce_before=None, initial=None, link=None, single_shot=True):
     """Fit the observed frames in a window using the rally's shot solver."""
     if len(indices) < 6:
         return _Solution(None, np.ones(len(indices), dtype=bool))
     return _fit_shot(
         times[indices], uv[indices], conf[indices], hit, cam, params, previous, terminal,
-        bounce_before=bounce_before, initial=initial, link=link,
+        bounce_before=bounce_before, initial=initial, link=link, single_shot=single_shot,
     )
 
 
@@ -568,6 +582,7 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
     unavailable, the limit is 3 pixels.
     By default, prefer a ground contact before the next hit and use consistent
     neighbouring positions to refine the fits. Set assume_bounce=False for volleys.
+    A single hit uses one rebound and holds the ball at the end of that rebound.
     """
     if not np.isfinite(fps) or fps <= 0:
         raise ValueError("fps must be positive and finite")
@@ -587,6 +602,7 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
     ends = np.r_[hits[1:], max(len(times) - 0.5, 0) / fps]
     stops = np.r_[edges[1:], len(times)]
     detections = [np.flatnonzero(observed[first:last]) + first for first, last in zip(edges, stops)]
+    single_shot = len(hits) == 1
 
     def fit(index, previous=None, initial=None, link=None):
         indices = detections[index]
@@ -595,7 +611,7 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
         return _fit_window(
             times, uv, conf, indices, hits[index], cam, params, previous, terminal,
             bounce_before=ends[index] if assume_bounce and not final else None,
-            initial=initial, link=link,
+            initial=initial, link=link, single_shot=single_shot,
         )
 
     def boundary(index, solution):
@@ -672,7 +688,9 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
             result.shots.append(_empty_shot(n_obs))
             continue
         queries = times[first:last]
-        xyz, contacts = _trajectory(state, queries, end, params, 0.002)
+        xyz, contacts = _trajectory(
+            state, queries, end, params, 0.002, stop_at_second_contact=single_shot,
+        )
         if index == len(hits) - 1:
             xyz[-1] = _terminal_sample(
                 xyz[-1], contacts, queries[-1], 0.5 / fps, cam,
@@ -697,17 +715,19 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
     """Return the racket hits among the given onset times in seconds.
 
     Detections are (N, 2) pixels with (N,) confidence, sampled at i / fps.
+    Each shot uses the single-shot rally fit, with one rebound allowed.
     Cover the earliest detection that can start a complete sequence of
     shots. From there, minimise robust reprojection cost plus a penalty per
     hit, including when several onsets precede the same first detection.
     This allows a toss before the sequence while preventing a cheaper suffix
     from winning simply because it explains fewer detections.
 
-    The default penalty exceeds the full soft-L1 cost of a max-length shot
-    whose per-axis RMS residual is at most the track's estimated pixel_noise.
-    The loss is concave in squared residuals, so this bounds the saving from
-    splitting a shot at that noise level, even if the split fits perfectly.
-    Use a 0.5 px noise floor and 1 px when the estimate is unavailable.
+    At the estimated per-axis pixel_noise, the default penalty charges one
+    soft-L1 term per coordinate for a maximum-length shot, weighted by the
+    maximum detection confidence, plus one extra frame. Concavity in the
+    squared residual bounds the full cost of a shot with that RMS noise.
+    The saving from even a perfect split therefore falls below the penalty.
+    The noise estimate has a 0.5 px floor and defaults to 1 px if unavailable.
     """
     if not np.isfinite(fps) or fps <= 0:
         raise ValueError("fps must be positive and finite")
@@ -737,6 +757,7 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
 
     @cache
     def fit_segment(i, stop, terminal):
+        # Several boundaries in a detection gap can share this exact fit.
         indices = detections[offsets[i]:stop]
         return _fit_window(times, uv, conf, indices, float(onsets[i]), cam, params, None, terminal)
 
@@ -747,7 +768,7 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
         last_frame = detections[-1] if final else frame_edges[j] - 1
         terminal = half_frame if len(indices) and indices[-1] == last_frame else 0.0
         fit = fit_segment(i, stop, terminal)
-        if fit.state is None:
+        if fit.state is None or not np.isfinite(fit.cost):
             return np.inf
 
         # Check the simulated flight between the detections, including gaps.
@@ -757,7 +778,9 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
             return np.inf
         dt = 0.002
         query = np.linspace(start, end, 1 + int(np.ceil((end - start) / dt)))
-        xyz, contacts = _trajectory(fit.state, query, end + terminal, params, dt)
+        xyz, contacts = _trajectory(
+            fit.state, query, end + terminal, params, dt, stop_at_second_contact=True,
+        )
         sides = np.sign(xyz[:, 1])
         sides = sides[sides != 0]
         crossings = np.count_nonzero(sides[1:] != sides[:-1])
@@ -768,22 +791,19 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
             return np.inf
         if contacts and hitter_side * contacts[0][1][1] > 0:
             return np.inf
-        # The second contact ends the final shot. A noisy fit can place it
-        # just before the final frame instead of exactly on that frame.
-        if len(contacts) > 2 or (len(contacts) == 2 and contacts[1][0] < (
-                end - 1 / fps if final else end)):
-            return np.inf
         return fit.cost
 
     costs = np.full(count, np.inf)
     following = np.full(count, count, dtype=int)
     for i in range(count - 1, -1, -1):
-        if onsets[i] <= last_time and last_time - onsets[i] <= max_shot_s:
+        if len(detections) - offsets[i] >= 6 and last_time - onsets[i] <= max_shot_s:
             costs[i] = segment(i, count) + hit_penalty
         for j in range(i + 1, count):
             if onsets[j] - onsets[i] > max_shot_s:
                 break
-            if np.isfinite(costs[j]):
+            # The segment loss is nonnegative. A suffix that is already more
+            # expensive than the incumbent cannot improve it.
+            if hit_penalty + costs[j] < costs[i] and offsets[j] - offsets[i] >= 6:
                 cost = segment(i, j) + hit_penalty + costs[j]
                 if cost < costs[i]:
                     costs[i], following[i] = cost, j

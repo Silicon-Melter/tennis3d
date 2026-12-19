@@ -352,7 +352,7 @@ def main():
     hit_options.add_argument("--hits", type=_manual_hits,
                              help="comma-separated hit times in source video seconds")
     hit_options.add_argument("--audio-hits", action="store_true",
-                             help="use every audio onset as a hit")
+                             help="treat every audio onset as a racket hit")
     parser.add_argument("--fps", type=float, help="override video frame rate in Hz")
     args = parser.parse_args()
 
@@ -413,11 +413,13 @@ def main():
                 _mask_large_foreground(retry_frames, background), background=background,
                 background_samples=samples,
             )
-            retry_hits = physics_fit.label_onsets(retry_uv, retry_conf, camera, fps, onsets)
-            if (len(retry_hits) and len(retry_hits) >= len(hit_times)
-                    and (not len(hit_times) or retry_hits[-1] == hit_times[-1])
-                    and not np.array_equal(retry_hits, hit_times)):
-                uv, conf, hit_times = retry_uv, retry_conf, retry_hits
+            if not (np.array_equal(retry_uv, uv, equal_nan=True)
+                    and np.array_equal(retry_conf, conf)):
+                retry_hits = physics_fit.label_onsets(retry_uv, retry_conf, camera, fps, onsets)
+                if (len(retry_hits) and len(retry_hits) >= len(hit_times)
+                        and (not len(hit_times) or retry_hits[-1] == hit_times[-1])
+                        and not np.array_equal(retry_hits, hit_times)):
+                    uv, conf, hit_times = retry_uv, retry_conf, retry_hits
     del samples, background
 
     torch.set_num_threads(1)
