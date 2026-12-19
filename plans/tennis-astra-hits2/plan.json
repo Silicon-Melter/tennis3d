@@ -1,0 +1,49 @@
+{
+ "plan": "tennis-astra-hits2",
+ "title": "Hit detection from the ball track (bounce sounds rejected), scenery-mask test, Astra clip rerun",
+ "base": "master",
+ "steps": [
+  {
+   "id": "tests",
+   "kind": "tests",
+   "brief": "briefs/tests.md",
+   "scope": [
+    "tests/test_track_hits.py"
+   ]
+  },
+  {
+   "id": "coder",
+   "kind": "coder",
+   "needs": [
+    "tests"
+   ],
+   "tests": "tests",
+   "brief": "briefs/coder.md",
+   "scope": [
+    "tennis3d/video_front.py",
+    "scripts/run_clip.py"
+   ],
+   "retries": 2,
+   "timeout_min": 90,
+   "worker": "claude-sonnet"
+  },
+  {
+   "id": "clip",
+   "kind": "cmd",
+   "needs": [
+    "coder"
+   ],
+   "res": "cpu",
+   "timeout_min": 60,
+   "expect": "pass",
+   "run": "OMP_NUM_THREADS=4 ~/.venvs/tennis3d/bin/python scripts/run_clip.py --video ~/tennis3d-data/astra/clip.mp4 --wav ~/tennis3d-data/astra/clip.wav --rough ~/tennis3d-data/astra/rough_kp.json --ckpt ~/tennis3d-runs/lift-v3/last.pt --out ~/tennis3d-results/astra-v4"
+  },
+  {
+   "id": "review",
+   "kind": "review",
+   "needs": [
+    "clip"
+   ]
+  }
+ ]
+}
