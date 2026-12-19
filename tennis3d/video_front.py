@@ -20,7 +20,7 @@ _LINE_ENDPOINTS = ((0, 1), (2, 3), (0, 2), (1, 3), (4, 6), (5, 7),
 _BACKGROUND_SAMPLES = 15
 
 
-def _refine_lines(initial, white):
+def _refine_lines(initial, white, gray):
     """Align projected court lines using bright stripe centres, in pixels."""
     size = max(white.shape)
     center = np.array(white.shape[::-1]) / 2
@@ -36,6 +36,14 @@ def _refine_lines(initial, white):
     if not len(pixels):
         return initial, np.nan
     tree = cKDTree(pixels)
+    # Sample luma across the stripe. The binary ridge supplies correspondences,
+    # while the intensity profile also uses partially covered pixels.
+    half_width = 2 if size < 1000 else 3
+    offsets_px = np.arange(-half_width, half_width + 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    response = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel).astype(float)
+    directions = segments[:, 1] - segments[:, 0]
+    axes = np.eye(2, dtype=int)[np.argmax(abs(directions[:, ::-1]), axis=1)]
 
     samples = []
     line_index = []
@@ -56,7 +64,15 @@ def _refine_lines(initial, white):
     def correspond(parameters):
         distances, indices = tree.query(project(samples, parameters), distance_upper_bound=radius)
         found = np.isfinite(distances)
-        return pixels[indices[found]], line_index[found]
+        matched, lines = pixels[indices[found]], line_index[found]
+        axis = axes[lines]
+        neighbors = matched[:, None, :] + offsets_px[None, :, None] * axis[:, None, :]
+        cols = np.clip(neighbors[..., 0], 0, white.shape[1] - 1)
+        rows = np.clip(neighbors[..., 1], 0, white.shape[0] - 1)
+        profile = response[rows, cols]
+        weights = np.maximum(profile - 0.15 * profile[:, half_width:half_width + 1], 0)
+        correction = (weights @ offsets_px) / np.maximum(weights.sum(axis=1), 1)
+        return matched + np.clip(correction, -1, 1)[:, None] * axis, lines
 
     def offsets(parameters, matched, lines):
         ends = project(keypoints, parameters)[np.array(_LINE_ENDPOINTS)[lines]]
@@ -131,12 +147,11 @@ def refine_keypoints(frame_rgb, rough_court_kp, rough_net_kp=None):
     hsv = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2HSV)
     gray = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY)
     # Keep anti-aliased stripes visible when a line spans less than one pixel.
-    gray_min, sat_max = (125, 125) if max(gray.shape) < 800 else (165, 85)
-    white = ((gray >= gray_min) & (hsv[..., 1] <= sat_max)).astype(np.uint8)
-    court, rms = _refine_lines(initial, white)
+    white = ((gray >= 125) & (hsv[..., 1] <= 125)).astype(np.uint8)
+    court, rms = _refine_lines(initial, white, gray)
     net = None
     if rough_net_kp is not None:
-        tape = (gray >= min(145, gray_min)) & (hsv[..., 1] <= max(105, sat_max))
+        tape = (gray >= 125) & (hsv[..., 1] <= 115)
         net = _snap_net(tape, rough_net_kp)
     return court, net, {"line_rms_px": rms}
 
@@ -219,6 +234,7 @@ def _track(frames, background, ball_rgb, min_area, max_area):
     contrast_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     positive = target[0] > chroma_background[..., 0]
     history = []
+    track_start = 0
     points, confidence = [], []
     context_radius = 3
     for i, (frame, past, future) in enumerate(_frame_context(frames, context_radius)):
@@ -258,7 +274,7 @@ def _track(frames, background, ball_rgb, min_area, max_area):
         future_gray = cv2.cvtColor(future, cv2.COLOR_RGB2GRAY)
         recent = np.where(positive, cv2.subtract(gray, past_gray), cv2.subtract(past_gray, gray))
         upcoming = np.where(positive, cv2.subtract(gray, future_gray), cv2.subtract(future_gray, gray))
-        edge_frame = i < context_radius or frame is future
+        edge_frame = frame is past or frame is future
         novelty = cv2.max(recent, upcoming) if edge_frame else cv2.min(recent, upcoming)
         mask[evidence > 0] = 255
         count, labels, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -270,13 +286,14 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             region = np.s_[y:y + h, x:x + w]
             component = labels[region] == candidate
             weights = evidence[region][component]
-            strengths = difference[region][component].max(axis=1)
+            local_y = difference[region][..., 0][component].astype(float)
             yy, xx = np.nonzero(component)
+            # Chroma has already selected the support. Luminance retains full
+            # spatial resolution in video with subsampled chroma.
             centers[candidate] = np.average(np.column_stack((xx + x, yy + y)), axis=0,
-                                            weights=weights * strengths)
+                                            weights=weights * (1 + local_y**2))
             score = weights.max()
             if score < 0.75:
-                local_y = difference[region][..., 0][component].astype(float)
                 motion = novelty[region][component]
                 peak = np.max(np.minimum(local_y, motion + 2))
                 if peak < 4 and score < 0.3:
@@ -302,24 +319,40 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             distances = np.linalg.norm(centers[candidates] - prediction, axis=1)
             gate = max(12.0, 32 * scale) + elapsed * (10 * scale + 0.65 * np.linalg.norm(velocity))
             nearby = distances <= gate
-            if len(candidates):
-                # Weak blends are numerous around compression edges. Prefer
-                # stronger evidence when competing candidates are close.
-                score_floor = min(0.13, scores.max() * 0.5)
-                nearby &= scores >= score_floor
-            candidates, distances, scores = candidates[nearby], distances[nearby], scores[nearby]
+            # Very weak blends must lie close to the prediction. Allow
+            # stronger observations to establish a change in direction.
+            nearby &= ((scores >= 0.26) | ((scores >= 0.12) & (distances <= 0.55 * gate))
+                       | ((scores >= 0.08) & (distances <= 0.25 * gate)))
+            # A weak opening pick can lock onto a moving player edge. During
+            # acquisition, give a much stronger candidate a chance to restart.
+            nearby_best = scores[nearby].max(initial=0)
+            if len(candidates) and i - track_start <= 3:
+                strongest = int(np.argmax(scores))
+                minimum = max(0.52, 1.9 * nearby_best, max(confidence[track_start:i]) + 0.1)
+                if not nearby[strongest] and scores[strongest] >= minimum:
+                    for j in range(track_start, i):
+                        points[j], confidence[j] = (np.nan, np.nan), 0.0
+                    history.clear()
+            if history:
+                candidates, distances, scores = candidates[nearby], distances[nearby], scores[nearby]
+        else:
+            reliable = scores >= 0.24
+            candidates, scores = candidates[reliable], scores[reliable]
         if not len(candidates):
             points.append((np.nan, np.nan))
             confidence.append(0.0)
             continue
 
         if history:
-            # Keep the prediction as the primary gate. Use evidence to resolve
-            # nearby competing peaks when a small ball is heavily compressed.
-            cost = distances / np.sqrt(elapsed) - 6 * np.log(scores)
-            best = np.argmin(cost)
+            clear_color = scores >= 0.75
+            if clear_color.any():
+                best = np.argmin(np.where(clear_color, distances, np.inf))
+            else:
+                # Resolve ambiguous luma peaks using both colour and motion.
+                best = np.argmin(distances / np.sqrt(elapsed) - 10 * np.log(scores))
         else:
             best = np.argmax(scores)
+            track_start = i
         point = centers[candidates[best]]
         points.append(point)
         confidence.append(scores[best])
@@ -382,11 +415,32 @@ def audio_hits(wav_path, *, min_gap_s=0.35, top_db=12):
         signal -= 128
     sos = butter(4, min(1200.0, rate * 0.2), btype="highpass", fs=rate, output="sos")
     high = sosfilt(sos, signal, zi=sosfilt_zi(sos) * signal[0])[0]
-    hop = max(1, round(rate * 0.0025))
-    energy = gaussian_filter1d(high**2, max(1, rate * 0.0025), truncate=3, mode="constant")[::hop]
+    hop = max(1, round(rate * 0.001))
+    power = high**2
+    starts = np.arange(0, len(power), hop)
+    block_power = np.add.reduceat(power, starts) / np.minimum(hop, len(power) - starts)
+    energy = gaussian_filter1d(block_power, 2.5, truncate=3, mode="constant")
     floor = max(float(np.median(energy)), float(energy.max()) * 1e-8, np.finfo(float).tiny)
     above_floor = 10 * (np.log10(np.maximum(energy, np.finfo(float).tiny)) - np.log10(floor))
     peaks, _ = find_peaks(np.r_[-np.inf, above_floor, -np.inf],
-                          height=np.nextafter(float(top_db), np.inf),
-                          distance=max(1, np.ceil(min_gap_s * rate / hop)))
-    return (peaks - 1) * (hop / rate)
+                          height=np.nextafter(float(top_db), np.inf))
+    peaks -= 1
+    # Timestamp the rising edge rather than the centre of a burst. At a hit,
+    # a few milliseconds can change which shot a video frame belongs to.
+    radius = max(1, round(0.030 * rate / hop))
+    minimum_gap = max(1, int(np.ceil(min_gap_s * rate / hop)))
+    onsets = []
+    for peak in peaks[np.argsort(energy[peaks])[::-1]]:
+        start = max(0, peak - radius)
+        local = block_power[start:min(len(block_power), peak + 5)]
+        threshold = max(floor, 0.1 * np.max(local))
+        active = np.flatnonzero(local > threshold)
+        if active.size == 0:
+            continue
+        last = np.argmax(local)
+        before = active[active <= last]
+        breaks = np.flatnonzero(np.diff(before) > 2)
+        onset = start + before[breaks[-1] + 1 if breaks.size else 0]
+        if all(abs(onset - earlier) >= minimum_gap for earlier in onsets):
+            onsets.append(onset)
+    return np.asarray(sorted(onsets), dtype=float) * (hop / rate)

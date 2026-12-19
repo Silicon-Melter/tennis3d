@@ -151,7 +151,7 @@ def _overlay(path, target, interval, cam, fps, uv, projections):
             raise OSError(f"Could not open video writer for {target}")
         length = max(1, int(round(fps * 0.5)))
         for index, frame in enumerate(_video_frames(path, interval, "Overlay", rgb=False)):
-            for method in ("H", "B", "C"):
+            for method in ("B", "C", "H"):
                 _trail(frame, projections[method], index, length, _COLORS[method],
                        3 if method == "H" else 1)
             if np.isfinite(uv[index]).all():
