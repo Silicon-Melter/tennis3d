@@ -1,5 +1,6 @@
 """Classical court, ball, and impact observations for a fixed RGB camera."""
 
+from collections import deque
 from collections.abc import Sequence
 from tempfile import TemporaryFile
 
@@ -166,26 +167,36 @@ def _sample_background(frames):
     return _median(samples)
 
 
-def _blend_mask(frame, background, ball_rgb, foreground):
-    """Find foreground pixels whose chroma moved from the background toward the ball."""
+def _blend_evidence(frame, background, target, foreground):
+    """Measure colour and luminance changes consistent with a partially covered pixel."""
     rows, columns = np.nonzero(foreground)
     old = background[rows, columns].astype(np.float32)
     delta = frame[rows, columns] - old
-    target = np.asarray(ball_rgb, dtype=np.float32) - old
+    toward = target - old
 
-    def opponent(colors):
-        r, g, b = colors.T
-        return r - g, (r + g) * 0.5 - b
+    # Luma and chroma can be attenuated independently in subsampled video.
+    chroma = toward[:, 1:]
+    norm = np.maximum(np.hypot(*chroma.T), 1)
+    along = np.sum(delta[:, 1:] * chroma, axis=1) / norm
+    across = np.abs(delta[:, 1] * chroma[:, 1] - delta[:, 2] * chroma[:, 0]) / norm
+    light = np.sign(toward[:, 0]) * delta[:, 0]
+    strong = ((along >= 1) & (across <= 0.22 * along + 1.1)
+              & (light >= np.maximum(1, 0.18 * along))
+              & (along <= norm * 1.15 + 2))
+    return rows, columns, along, across, light, strong
 
-    du, dv = opponent(delta)
-    tu, tv = opponent(target)
-    norm = np.maximum(np.hypot(tu, tv), 1)
-    along = (du * tu + dv * tv) / norm
-    across = np.abs(du * tv - dv * tu) / norm
-    luma = delta @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
-    mixed = ((along >= np.maximum(8, 0.035 * norm)) & (along <= norm * 1.1)
-             & (across <= along * 0.18 + 2) & (luma >= 12))
-    return rows[mixed], columns[mixed]
+
+def _frame_context(frames, radius):
+    """Yield each (H, W, 3) RGB frame with neighbours up to radius frames away."""
+    window = deque()
+    for frame in frames:
+        window.append(frame.copy() if radius else frame)
+        if len(window) > radius:
+            if len(window) > 2 * radius + 1:
+                window.popleft()
+            yield window[-radius - 1], window[0], window[-1]
+    for remaining in range(min(radius, len(window)), 0, -1):
+        yield window[-remaining], window[max(0, len(window) - remaining - radius)], window[-1]
 
 
 def _track(frames, background, ball_rgb, min_area, max_area):
@@ -199,25 +210,86 @@ def _track(frames, background, ball_rgb, min_area, max_area):
     low_sat = max(35, int(0.38 * saturation))
     low_value = max(55, int(0.36 * value))
     scale = max(background.shape[:2]) / 1280
+    chroma_background = cv2.cvtColor(background, cv2.COLOR_RGB2YCrCb)
+    target = cv2.cvtColor(np.uint8([[ball_rgb]]), cv2.COLOR_RGB2YCrCb)[0, 0]
+    # At small image sizes a ball can be smaller than a codec chroma sample.
+    # Use local luma contrast as supporting evidence when chroma is compatible
+    # with a heavily attenuated blend. Motion and area still constrain the pick.
+    allow_weak_chroma = scale <= 0.85
+    contrast_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    positive = target[0] > chroma_background[..., 0]
     history = []
     points, confidence = [], []
-    for i, frame in enumerate(frames):
+    context_radius = 3
+    for i, (frame, past, future) in enumerate(_frame_context(frames, context_radius)):
         hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
         mask = cv2.inRange(hsv, (low_hue, low_sat, low_value), (high_hue, 255, 255))
         if hue < hue_radius:
             mask |= cv2.inRange(hsv, (180 + hue - hue_radius, low_sat, low_value), (179, 255, 255))
         if hue + hue_radius >= 180:
             mask |= cv2.inRange(hsv, (0, low_sat, low_value), (hue + hue_radius - 180, 255, 255))
-        difference = cv2.absdiff(frame, background)
-        foreground = cv2.inRange(difference, (0, 0, 0), (16, 16, 16)) ^ 255
-        mask &= foreground
-        # Motion blur and 4:2:0 video can blend a small yellow ball into blue.
-        rows, columns = _blend_mask(frame, background, ball_rgb, foreground)
-        mask[rows, columns] = 255
+        colors = cv2.cvtColor(frame, cv2.COLOR_RGB2YCrCb)
+        difference = cv2.absdiff(colors, chroma_background)
+        foreground = cv2.inRange(difference, (0, 0, 0), (1, 1, 1)) == 0
+        mask[cv2.inRange(difference, (0, 0, 0), (12, 12, 12)) != 0] = 0
+        evidence = np.zeros(mask.shape, dtype=np.float32)
+        direct = mask != 0
+        direct_hue = np.abs(hsv[..., 0][direct].astype(float) - hue)
+        direct_hue = np.minimum(direct_hue, 180 - direct_hue) / hue_radius
+        direct_sat = (hsv[..., 1][direct].astype(float) - saturation) / 255
+        evidence[direct] = 0.65 + 0.35 * np.exp(-direct_hue**2 - direct_sat**2)
+        rows, columns, along, across, light, strong = _blend_evidence(
+            colors, chroma_background, target, foreground,
+        )
+        evidence[rows[strong], columns[strong]] = np.maximum(
+            evidence[rows[strong], columns[strong]], 0.18 + 0.62 * np.clip(along[strong] / 32, 0, 1),
+        )
+        if allow_weak_chroma:
+            compatible = (along >= -3) & (across <= 4 + 0.20 * np.maximum(along, 0))
+            compatible &= light >= 2
+            rr, cc = rows[compatible], columns[compatible]
+            response = cv2.absdiff(colors[..., 0], chroma_background[..., 0])
+            contrast = cv2.morphologyEx(response, cv2.MORPH_TOPHAT, contrast_kernel)
+            supported = contrast[rr, cc] >= 3
+            rr, cc = rr[supported], cc[supported]
+            evidence[rr, cc] = np.maximum(evidence[rr, cc], 0.20)
+        gray = colors[..., 0]
+        past_gray = cv2.cvtColor(past, cv2.COLOR_RGB2GRAY)
+        future_gray = cv2.cvtColor(future, cv2.COLOR_RGB2GRAY)
+        recent = np.where(positive, cv2.subtract(gray, past_gray), cv2.subtract(past_gray, gray))
+        upcoming = np.where(positive, cv2.subtract(gray, future_gray), cv2.subtract(future_gray, gray))
+        edge_frame = i < context_radius or frame is future
+        novelty = cv2.max(recent, upcoming) if edge_frame else cv2.min(recent, upcoming)
+        mask[evidence > 0] = 255
         count, labels, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
         candidates = np.flatnonzero((stats[1:count, cv2.CC_STAT_AREA] >= min_area)
                                     & (stats[1:count, cv2.CC_STAT_AREA] <= max_area)) + 1
-        if history and i - history[-1][0] > 5:
+        scores = []
+        for candidate in candidates:
+            x, y, w, h, _ = stats[candidate]
+            region = np.s_[y:y + h, x:x + w]
+            component = labels[region] == candidate
+            weights = evidence[region][component]
+            strengths = difference[region][component].max(axis=1)
+            yy, xx = np.nonzero(component)
+            centers[candidate] = np.average(np.column_stack((xx + x, yy + y)), axis=0,
+                                            weights=weights * strengths)
+            score = weights.max()
+            if score < 0.75:
+                local_y = difference[region][..., 0][component].astype(float)
+                motion = novelty[region][component]
+                peak = np.max(np.minimum(local_y, motion + 2))
+                if peak < 4 and score < 0.3:
+                    score = 0
+                else:
+                    # Suppress persistent colour shifts and reward local contrast
+                    # that moves independently of the background.
+                    score = max(0.12 * score, score * 0.5 * min(1, peak / 12)
+                                + 0.45 * min(1, (peak / 30)**1.4))
+            scores.append(score)
+        scores = np.asarray(scores)
+        candidates, scores = candidates[scores > 0], scores[scores > 0]
+        if history and i - history[-1][0] > 3:
             history.clear()
         if history:
             last, position = history[-1]
@@ -230,22 +302,24 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             distances = np.linalg.norm(centers[candidates] - prediction, axis=1)
             gate = max(12.0, 32 * scale) + elapsed * (10 * scale + 0.65 * np.linalg.norm(velocity))
             nearby = distances <= gate
-            candidates, distances = candidates[nearby], distances[nearby]
+            if len(candidates):
+                # Weak blends are numerous around compression edges. Prefer
+                # stronger evidence when competing candidates are close.
+                score_floor = min(0.13, scores.max() * 0.5)
+                nearby &= scores >= score_floor
+            candidates, distances, scores = candidates[nearby], distances[nearby], scores[nearby]
         if not len(candidates):
             points.append((np.nan, np.nan))
             confidence.append(0.0)
             continue
 
-        scores = []
-        for candidate in candidates:
-            x, y, w, h, _ = stats[candidate]
-            region = np.s_[y:y+h, x:x+w]
-            colors = hsv[region][labels[region] == candidate].astype(float)
-            delta = np.abs(colors[:, 0] - hue)
-            chroma = np.minimum(np.minimum(delta, 180 - delta) / hue_radius, 1.6)
-            sat_error = np.abs(colors[:, 1] - saturation) / 255
-            scores.append(float(0.25 + 0.75 * np.exp(-np.mean(chroma**2 + sat_error**2))))
-        best = np.argmin(distances) if history else np.argmax(scores)
+        if history:
+            # Keep the prediction as the primary gate. Use evidence to resolve
+            # nearby competing peaks when a small ball is heavily compressed.
+            cost = distances / np.sqrt(elapsed) - 6 * np.log(scores)
+            best = np.argmin(cost)
+        else:
+            best = np.argmax(scores)
         point = centers[candidates[best]]
         points.append(point)
         confidence.append(scores[best])

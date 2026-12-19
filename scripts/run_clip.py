@@ -294,6 +294,9 @@ def main():
     parser.add_argument("--fps", type=float, help="override video frame rate in Hz")
     args = parser.parse_args()
 
+    # Frame operations run serially across the clip. Keep OpenCV's per-frame
+    # worker pool bounded on hosts with many logical cores.
+    cv2.setNumThreads(2)
     capture = cv2.VideoCapture(str(args.video))
     try:
         if not capture.isOpened():
