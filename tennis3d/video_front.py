@@ -18,7 +18,7 @@ from .court import COURT_KEYPOINTS_3D, NET_TOP_POINTS_3D
 
 _LINE_ENDPOINTS = ((0, 1), (2, 3), (0, 2), (1, 3), (4, 6), (5, 7),
                    (8, 9), (10, 11), (12, 13))
-_BACKGROUND_SAMPLES = 15
+_BACKGROUND_SAMPLES = 21
 
 
 def _refine_lines(initial, white, gray):
@@ -227,8 +227,8 @@ def _median(samples):
     return background
 
 
-def _sample_background(frames):
-    """Estimate a uint8 RGB background from a bounded sample of a frame stream."""
+def _sample_frames(frames):
+    """Return a bounded, uniformly sampled list of (H, W, 3) RGB frames."""
     rng = np.random.default_rng(0)
     samples = []
     for i, frame in enumerate(frames):
@@ -238,7 +238,38 @@ def _sample_background(frames):
             index = rng.integers(i + 1)
             if index < _BACKGROUND_SAMPLES:
                 samples[index] = frame.copy()
-    return _median(samples)
+    return samples
+
+
+def _sample_background(frames):
+    """Estimate a uint8 RGB background from a bounded sample of a frame stream."""
+    return _median(_sample_frames(frames))
+
+
+def _ball_mask(hsv, target_hsv):
+    """Return an (H, W) uint8 mask of compatible hue, saturation and value."""
+    hue, saturation, value = target_hsv
+    low_sat = max(35, int(0.38 * saturation))
+    low_value = max(55, int(0.36 * value))
+    mask = cv2.inRange(hsv, (max(0, hue - 13), low_sat, low_value),
+                       (min(179, hue + 13), 255, 255))
+    if hue < 13:
+        mask |= cv2.inRange(hsv, (180 + hue - 13, low_sat, low_value), (179, 255, 255))
+    if hue + 13 >= 180:
+        mask |= cv2.inRange(hsv, (0, low_sat, low_value), (hue + 13 - 180, 255, 255))
+    return mask
+
+
+def _scenery_mask(samples, target_hsv, shape):
+    """Mark repeatedly ball-coloured pixels in the sampled RGB frames."""
+    counts = np.zeros(shape, dtype=np.int32)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    for frame in samples:
+        mask = _ball_mask(cv2.cvtColor(frame, cv2.COLOR_RGB2HSV), target_hsv)
+        counts += cv2.dilate(mask, kernel) != 0
+    # A short sample needs multiple sightings to distinguish scenery from a
+    # ball occupying adjacent pixels in consecutive frames.
+    return counts >= max(3, int(0.15 * len(samples)) + 1)
 
 
 def _blend_evidence(frame, background, target, foreground, allow_weak_chroma):
@@ -280,16 +311,15 @@ def _frame_context(frames, radius):
         yield window[-remaining], window[max(0, len(window) - remaining - radius)], window[-1]
 
 
-def _track(frames, background, ball_rgb, min_area, max_area):
+def _track(frames, background, ball_rgb, min_area, max_area, samples, roi):
     """Return (N, 2) ball pixels and (N,) confidences for RGB frames."""
-    hue, saturation, value = map(int, cv2.cvtColor(
+    target_hsv = tuple(map(int, cv2.cvtColor(
         np.uint8([[ball_rgb]]), cv2.COLOR_RGB2HSV,
-    )[0, 0])
-    hue_radius = 13
-    low_hue = max(0, hue - hue_radius)
-    high_hue = min(179, hue + hue_radius)
-    low_sat = max(35, int(0.38 * saturation))
-    low_value = max(55, int(0.36 * value))
+    )[0, 0]))
+    hue, saturation, _ = target_hsv
+    excluded = _scenery_mask(samples, target_hsv, background.shape[:2])
+    if roi is not None:
+        excluded |= ~np.asarray(roi, dtype=bool)
     scale = max(background.shape[:2]) / 1280
     chroma_background = cv2.cvtColor(background, cv2.COLOR_RGB2YCrCb)
     target = cv2.cvtColor(np.uint8([[ball_rgb]]), cv2.COLOR_RGB2YCrCb)[0, 0]
@@ -312,19 +342,16 @@ def _track(frames, background, ball_rgb, min_area, max_area):
     context_radius = 3
     for i, (frame, past, future) in enumerate(_frame_context(frames, context_radius)):
         hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
-        mask = cv2.inRange(hsv, (low_hue, low_sat, low_value), (high_hue, 255, 255))
-        if hue < hue_radius:
-            mask |= cv2.inRange(hsv, (180 + hue - hue_radius, low_sat, low_value), (179, 255, 255))
-        if hue + hue_radius >= 180:
-            mask |= cv2.inRange(hsv, (0, low_sat, low_value), (hue + hue_radius - 180, 255, 255))
+        mask = _ball_mask(hsv, target_hsv)
         colors = cv2.cvtColor(frame, cv2.COLOR_RGB2YCrCb)
         difference = cv2.absdiff(colors, chroma_background)
-        foreground = cv2.inRange(difference, (0, 0, 0), (1, 1, 1)) == 0
+        foreground = (cv2.inRange(difference, (0, 0, 0), (1, 1, 1)) == 0) & ~excluded
+        mask[excluded] = 0
         mask[cv2.inRange(difference, (0, 0, 0), (12, 12, 12)) != 0] = 0
         evidence = np.zeros(mask.shape, dtype=np.float32)
         direct = mask != 0
         direct_hue = np.abs(hsv[..., 0][direct].astype(float) - hue)
-        direct_hue = np.minimum(direct_hue, 180 - direct_hue) / hue_radius
+        direct_hue = np.minimum(direct_hue, 180 - direct_hue) / 13
         direct_sat = (hsv[..., 1][direct].astype(float) - saturation) / 255
         evidence[direct] = 0.65 + 0.35 * np.exp(-direct_hue**2 - direct_sat**2)
         rows, columns, along, across, light, strong = _blend_evidence(
@@ -363,6 +390,7 @@ def _track(frames, background, ball_rgb, min_area, max_area):
         candidates = np.flatnonzero((stats[1:count, cv2.CC_STAT_AREA] >= min_area)
                                     & (stats[1:count, cv2.CC_STAT_AREA] <= max_area)) + 1
         scores = []
+        motion_scores = []
         for candidate in candidates:
             x, y, w, h, _ = stats[candidate]
             region = np.s_[y:y + h, x:x + w]
@@ -406,20 +434,23 @@ def _track(frames, background, ball_rgb, min_area, max_area):
                     score = max(0.12 * score, score * 0.5 * min(1, peak / 12)
                                 + 0.45 * min(1, (peak / 30)**1.4))
             scores.append(score)
+            motion_scores.append(min(1, np.percentile(novelty[region][component], 80) / 20))
         scores = np.asarray(scores)
+        motion_scores = np.asarray(motion_scores)[scores > 0]
         candidates, scores = candidates[scores > 0], scores[scores > 0]
         # Faint candidates can bridge brief dropouts, then the track needs
         # stronger evidence before accepting another faint pick.
         if i - last_reliable > 2:
             reliable = scores >= 0.23
+            motion_scores = motion_scores[reliable]
             candidates, scores = candidates[reliable], scores[reliable]
         if history and i - history[-1][0] > 3:
             history.clear()
         if history:
             last, position = history[-1]
             velocity = np.zeros(2)
-            if len(history) == 2:
-                older, previous = history[0]
+            if len(history) >= 2:
+                older, previous = history[-2]
                 velocity = (position - previous) / (last - older)
             elapsed = i - last
             prediction = position + elapsed * velocity
@@ -433,17 +464,28 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             # A weak opening pick can lock onto a moving player edge. During
             # acquisition, give a much stronger candidate a chance to restart.
             nearby_best = scores[nearby].max(initial=0)
-            if len(candidates) and i - track_start <= 3:
-                strongest = int(np.argmax(scores))
+            stationary = (len(history) == 4 and i - history[0][0] <= 5
+                          and all(np.linalg.norm(point - position) < max(1.5, 2 * scale)
+                                  for _, point in history))
+            if stationary:
+                displacement = np.linalg.norm(centers[candidates] - position, axis=1)
+                fresh = (displacement > max(3, 4 * scale)) & (scores >= 0.34) & (motion_scores >= 0.5)
+                if fresh.any():
+                    candidates, scores, motion_scores = candidates[fresh], scores[fresh], motion_scores[fresh]
+                    history.clear()
+            elif len(candidates) and i - track_start <= 3:
+                strongest = int(np.argmax(scores * (0.4 + 0.6 * motion_scores)))
                 minimum = max(0.52, 1.9 * nearby_best, max(confidence[track_start:i]) + 0.1)
                 if not nearby[strongest] and scores[strongest] >= minimum:
                     for j in range(track_start, i):
                         points[j], confidence[j] = (np.nan, np.nan), 0.0
                     history.clear()
             if history:
+                motion_scores = motion_scores[nearby]
                 candidates, distances, scores = candidates[nearby], distances[nearby], scores[nearby]
         else:
             reliable = scores >= 0.24
+            motion_scores = motion_scores[reliable]
             candidates, scores = candidates[reliable], scores[reliable]
         if not len(candidates):
             points.append((np.nan, np.nan))
@@ -451,42 +493,55 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             continue
 
         if history:
-            clear_color = scores >= 0.75
-            if clear_color.any():
-                best = np.argmin(np.where(clear_color, distances, np.inf))
-            else:
-                # Resolve ambiguous luma peaks using both colour and motion.
-                best = np.argmin(distances / np.sqrt(elapsed) - 2.5 * scale * np.log(scores))
+            # A stationary blob close to the prediction should lose to a
+            # comparably ball-coloured blob showing fresh motion.
+            ranking = scores * (0.4 + 0.6 * motion_scores)
+            cost = distances / np.sqrt(elapsed) - 2.5 * scale * np.log(ranking)
+            moving_color = (scores >= 0.75) & (motion_scores >= 0.25)
+            best = np.argmin(np.where(moving_color, cost, np.inf) if moving_color.any() else cost)
         else:
-            best = np.argmax(scores)
+            best = np.argmax(scores * (0.4 + 0.6 * motion_scores))
             track_start = i
         point = centers[candidates[best]]
         points.append(point)
         confidence.append(scores[best])
         if scores[best] >= 0.23:
             last_reliable = i
-        history = history[-1:] + [(i, point)]
+        history = history[-3:] + [(i, point)]
     return np.asarray(points, dtype=float).reshape(-1, 2), np.asarray(confidence, dtype=float)
 
 
-def detect_ball(frames, *, ball_rgb=(205, 220, 60), min_area=2, max_area=400, background=None):
+def detect_ball(frames, *, ball_rgb=(205, 220, 60), min_area=2, max_area=400, background=None,
+                roi=None, background_samples=None):
     """Track an optic-yellow ball in iterable (H, W, 3) uint8 RGB frames.
 
     A supplied background has the same shape and dtype. Component area bounds
-    are in pixels. Otherwise, estimate the background from a bounded sample
-    and spool one-shot iterables to disk for tracking. Return (N, 2) floating
+    are in pixels. The optional (H, W) boolean roi marks eligible ball pixels.
+    Sample frames suppress persistent ball-coloured scenery and provide the
+    median background when one is unavailable. Pass background_samples to
+    reuse samples from an earlier decode. One-shot iterables are otherwise
+    spooled to disk for tracking. Return (N, 2) floating
     (u, v) pixels and (N,) confidence in [0, 1], with NaN coordinates and zero
     confidence for missing picks.
     """
     if not 1 <= min_area <= max_area:
         raise ValueError("Expected 1 <= min_area <= max_area")
-    if background is not None:
-        return _track(frames, background, ball_rgb, min_area, max_area)
+    def track(stream, samples):
+        base = background if background is not None else _median(samples)
+        if base is None:
+            return np.empty((0, 2)), np.empty(0)
+        if roi is not None and np.shape(roi) != base.shape[:2]:
+            raise ValueError("Expected roi to match the frame height and width")
+        return _track(stream, base, ball_rgb, min_area, max_area, samples, roi)
+
+    if background_samples is not None:
+        return track(frames, background_samples)
     if isinstance(frames, (Sequence, np.ndarray)):
         if len(frames):
-            indices = np.linspace(0, len(frames) - 1, min(len(frames), _BACKGROUND_SAMPLES), dtype=int)
-            background = _median([frames[i] for i in indices])
-            return _track(frames, background, ball_rgb, min_area, max_area)
+            count = min(len(frames), _BACKGROUND_SAMPLES)
+            bins = np.linspace(0, len(frames), count + 1, dtype=int)
+            indices = np.random.default_rng(0).integers(bins[:-1], bins[1:])
+            return track(frames, [frames[i] for i in indices])
     else:
         # Replay a one-shot iterable after estimating its sampled median.
         with TemporaryFile() as spool:
@@ -495,7 +550,7 @@ def detect_ball(frames, *, ball_rgb=(205, 220, 60), min_area=2, max_area=400, ba
                     np.save(spool, frame, allow_pickle=False)
                     yield frame
 
-            background = _sample_background(record())
+            samples = _sample_frames(record())
             end = spool.tell()
             spool.seek(0)
 
@@ -503,8 +558,7 @@ def detect_ball(frames, *, ball_rgb=(205, 220, 60), min_area=2, max_area=400, ba
                 while spool.tell() < end:
                     yield np.load(spool, allow_pickle=False)
 
-            if background is not None:
-                return _track(replay(), background, ball_rgb, min_area, max_area)
+            return track(replay(), samples)
     return np.empty((0, 2)), np.empty(0)
 
 
