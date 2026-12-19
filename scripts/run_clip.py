@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2
 import numpy as np
 import torch
-from scipy.ndimage import gaussian_filter1d
 
 from tennis3d import calib, hybrid, lift, physics_fit, video_front
 from tennis3d.court import (
@@ -88,7 +87,7 @@ def _margin(xy, receiving_side):
     return -float(np.linalg.norm(np.minimum(distances, 0)))
 
 
-def _fit_report(fit, offset_s=0):
+def _fit_report(fit):
     """Report per-shot contact positions in metres and reprojection RMS in pixels."""
     shots = []
     valid_shots = [shot for shot in fit.shots if np.isfinite(shot.t_hit)]
@@ -96,7 +95,7 @@ def _fit_report(fit, offset_s=0):
                                   if np.isfinite(shot.bounce_time)]
     for shot in fit.shots:
         shots.append({
-            "t_hit": float(shot.t_hit + offset_s) if np.isfinite(shot.t_hit) else None,
+            "t_hit": float(shot.t_hit) if np.isfinite(shot.t_hit) else None,
             "rms_px": float(shot.rms_px) if np.isfinite(shot.rms_px) else None,
             "n_obs": int(shot.n_obs),
             "bounce_xyz": _json_array(shot.bounce_xyz) if np.isfinite(shot.bounce_time) else None,
@@ -117,142 +116,36 @@ def _fit_report(fit, offset_s=0):
     return {"shots": shots, "bounces": bounces}
 
 
-def _play_roi(camera):
-    """Return an (H, W) mask of forward rays intersecting the play box in metres."""
-    low = (-DOUBLES_HALF_WIDTH - 4, -HALF_LENGTH - 7, 0)
-    high = (4, HALF_LENGTH + 7, 8)
-    origin = camera.center()
-    pixel_to_world = np.linalg.solve(camera.K.T, camera.R)
-    columns = np.arange(camera.width)[None, :]
-    roi = np.empty((camera.height, camera.width), dtype=bool)
-    for start in range(0, camera.height, 64):
-        rows = np.arange(start, min(start + 64, camera.height))[:, None]
-        enter = np.zeros((len(rows), camera.width))
-        leave = np.full_like(enter, np.inf)
-        for axis, (lower, upper) in enumerate(zip(low, high)):
-            direction = (columns * pixel_to_world[0, axis] + rows * pixel_to_world[1, axis]
-                         + pixel_to_world[2, axis])
-            parallel = np.abs(direction) < 1e-12
-            divisor = np.where(parallel, 1, direction)
-            near, far = (lower - origin[axis]) / divisor, (upper - origin[axis]) / divisor
-            enter = np.maximum(enter, np.where(parallel, 0, np.minimum(near, far)))
-            parallel_limit = np.inf if lower <= origin[axis] <= upper else -np.inf
-            leave = np.minimum(leave, np.where(parallel, parallel_limit, np.maximum(near, far)))
-        roi[start:start + len(rows)] = (leave >= enter) & (leave > 0)
-    return roi
+def _reconstruct(uv, conf, hit_times, camera, court, lift_net, fps, model):
+    """Return method reports and (N, 3) paths in metres for the same clip.
 
+    Use (N, 2) detections in pixels, (N,) confidences, hit times in seconds,
+    court (14, 2) and net (3, 2) landmarks in pixels, and fps in Hz.
+    """
+    inputs = uv, conf, court, fps
+    context = dict(img_size=(camera.width, camera.height), net_kp_uv=lift_net,
+                   hit_times=hit_times, model=model)
 
-def _spans(mask):
-    """Yield half-open frame intervals spanning consecutive true values."""
-    return np.flatnonzero(np.diff(np.r_[False, mask, False])).reshape(-1, 2)
+    start = perf_counter()
+    baseline = physics_fit.fit_rally(uv, conf, camera, fps, hit_times)
+    baseline_seconds = perf_counter() - start
 
+    start = perf_counter()
+    lifted = lift.reconstruct(*inputs, **context)
+    lifted_seconds = perf_counter() - start
 
-def _moving_segments(uv, conf, fps, image_width):
-    """Find half-open play intervals from (N, 2) pixel detections at fps Hz."""
-    seen = np.flatnonzero(np.isfinite(uv).all(axis=1) & (conf > 0))
-    if len(seen) < 4:
-        return np.empty((0, 2), dtype=int)
-    max_gap = max(2, round(0.18 * fps))
-    gaps = np.diff(seen)
-    speed = np.linalg.norm(np.diff(uv[seen], axis=0), axis=1) * fps / gaps
-    neighbor_speed = np.maximum(np.r_[0, speed[:-1]], np.r_[speed[1:], 0])
-    # Do not interpolate a switch between isolated detections on distinct tracks.
-    jumps = (speed > 0.45 * image_width) & (speed > 3 * neighbor_speed)
-    breaks = np.flatnonzero((gaps > max_gap) | jumps) + 1
-    segments = []
-    window = max(3, round(0.13 * fps))
-    for indices in np.split(seen, breaks):
-        if len(indices) < 4:
-            continue
-        frames = np.arange(indices[0], indices[-1] + 1)
-        track = np.column_stack([np.interp(frames, indices, uv[indices, axis]) for axis in (0, 1)])
-        track = gaussian_filter1d(track, 0.8, axis=0, mode="nearest")
-        movement = np.linalg.norm(track[window:] - track[:-window], axis=1)
-        moving = np.zeros(len(frames), dtype=bool)
-        for start in np.flatnonzero(movement >= max(2.5, image_width / 640)):
-            moving[start:start + window + 1] = True
-        segments.extend(_spans(moving) + frames[0])
-    return np.asarray(segments, dtype=int).reshape(-1, 2)
-
-
-def _track_hits(uv, conf, segments, fps, audio):
-    """Return track-reversal times in seconds with optional nearby audio alignment."""
-    candidates = []
-    for begin, end in segments:
-        frames = np.arange(begin, end)
-        seen = frames[conf[frames] > 0]
-        if len(seen) < 9:
-            continue
-        v = gaussian_filter1d(np.interp(frames, seen, uv[seen, 1]), 1, mode="nearest")
-        velocity = np.diff(v)
-        direction = np.where(np.abs(velocity) >= 0.25, np.sign(velocity), 0)
-        # Each direction must persist for at least four frame intervals.
-        edges = np.r_[0, np.flatnonzero(np.diff(direction)) + 1, len(direction)]
-        runs = [(a, b) for a, b in zip(edges[:-1], edges[1:])
-                if b - a >= 4 and direction[a] != 0]
-        for (a, b), (c, _) in zip(runs, runs[1:]):
-            if direction[a] == direction[c] or c - b > max(3, round(0.15 * fps)):
-                continue
-            # Use the extremum of the smoothed track between the two runs.
-            turn = b + np.argmax(direction[a] * v[b:c + 1])
-            time = (begin + turn) / fps
-            strength = min(abs(v[b] - v[b - 4]), abs(v[c + 4] - v[c]))
-            candidates.append((time, strength, begin / fps, end / fps))
-    selected = []
-    for candidate in sorted(candidates, key=lambda item: -item[1]):
-        if all(abs(candidate[0] - previous[0]) >= 0.6 - 1e-9 for previous in selected):
-            selected.append(candidate)
-    selected.sort()
-    hits, sources = [], []
-    for i, (time, _, begin, end) in enumerate(selected):
-        nearby = audio[(np.abs(audio - time) <= 0.080 + 1e-9) & (audio >= begin) & (audio < end)]
-        next_time = selected[i + 1][0] if i + 1 < len(selected) else np.inf
-        nearby = nearby[nearby <= next_time - 0.6 + 1e-9]
-        if hits:
-            nearby = nearby[nearby >= hits[-1] + 0.6 - 1e-9]
-        if nearby.size:
-            hits.append(float(nearby[np.argmin(np.abs(nearby - time))]))
-            sources.append("track reversal + audio")
-        else:
-            hits.append(time)
-            sources.append("track reversal")
-    return np.asarray(hits), sources
-
-
-def _reconstruct_segments(uv, conf, segments, hit_times, camera, court, lift_net, fps, model):
-    """Run B, C and H on moving intervals and report clip-relative results."""
-    paths = {method: np.full((len(uv), 3), np.nan) for method in _COLORS}
-    reports = {method: {"seconds": 0.0} for method in paths}
-    for method in ("B", "H"):
-        reports[method].update(shots=[], bounces=[])
     before = physics_fit.FIT_STATS.copy()
-    previous_end = 0
-    for begin, end in segments:
-        # Allow a supplied contact just before the first observed motion.
-        first = max(previous_end, begin - round(0.18 * fps))
-        previous_end = end
-        offset = first / fps
-        hits = hit_times[(hit_times >= offset) & (hit_times < end / fps)] - offset
-        if not len(hits):
-            continue
-        pixels, confidence = uv[first:end], conf[first:end]
-        context = dict(img_size=(camera.width, camera.height), net_kp_uv=lift_net,
-                       hit_times=hits, model=model)
-        calls = {
-            "B": (physics_fit.fit_rally, (pixels, confidence, camera, fps, hits), {}),
-            "C": (lift.reconstruct, (pixels, confidence, court, fps), context),
-            "H": (hybrid.fit, (pixels, confidence, court, fps), context),
-        }
-        for method, (run, args, kwargs) in calls.items():
-            start = perf_counter()
-            fit = run(*args, **kwargs)
-            reports[method]["seconds"] += perf_counter() - start
-            xyz = fit if method == "C" else fit.xyz
-            paths[method][first:end] = np.where(confidence[:, None] > 0, xyz, np.nan)
-            if method != "C":
-                for key, entries in _fit_report(fit, offset).items():
-                    reports[method][key].extend(entries)
-    reports["H"]["fit_stats"] = {key: value - before[key] for key, value in physics_fit.FIT_STATS.items()}
+    start = perf_counter()
+    refined = hybrid.fit(*inputs, **context)
+    refined_seconds = perf_counter() - start
+    fit_stats = {key: value - before[key] for key, value in physics_fit.FIT_STATS.items()}
+
+    paths = {"B": baseline.xyz, "C": lifted, "H": refined.xyz}
+    reports = {
+        "B": {"seconds": baseline_seconds, **_fit_report(baseline)},
+        "C": {"seconds": lifted_seconds},
+        "H": {"seconds": refined_seconds, **_fit_report(refined), "fit_stats": fit_stats},
+    }
     for method, xyz in paths.items():
         reports[method]["xyz"] = _json_array(xyz)
     return paths, reports
@@ -396,15 +289,14 @@ def _plots(out, paths, reports):
             raise OSError(f"Could not write {target}")
 
 
-def _print_summary(results, projections, hit_sources):
+def _print_summary(results, projections, hit_source):
     """Print calibration, detection, and per-shot reprojection errors in pixels."""
     uv = np.asarray(results["uv"], dtype=float)
     seen = np.asarray(results["conf"]) > 0
     hits = results["hit_times"]
     print(f"Calibration error {results['calibration_error_px']:.2f} px")
     print(f"Detection rate {seen.mean():.1%} ({seen.sum()}/{len(seen)})")
-    print("Hits (s) " + (", ".join(f"{time:.3f} ({source})" for time, source in zip(hits, hit_sources))
-                         or "none"))
+    print("Hits (s) " + (", ".join(f"{time:.3f} ({hit_source})" for time in hits) or "none"))
     times = np.arange(len(uv)) / results["fps"]
     for method in _COLORS:
         report = results[method]
@@ -474,22 +366,19 @@ def main():
     print("Detecting the ball", flush=True)
     uv, conf = video_front.detect_ball(
         _video_frames(args.video, args.frames, "Detection"), background=background,
-        background_samples=samples, roi=_play_roi(camera),
+        background_samples=samples,
     )
     del samples, background
-    segments = _moving_segments(uv, conf, fps, img_size[0])
-    moving = np.zeros(len(uv), dtype=bool)
-    for begin, end in segments:
-        moving[begin:end] = True
-    uv[~moving], conf[~moving] = np.nan, 0
-    source_offset = args.frames[0] / fps
+    source_start = args.frames[0] / fps
+    source_end = (args.frames[0] + len(uv)) / fps
     if args.hits is None:
-        audio = video_front.audio_hits(args.wav) - source_offset
-        hit_times, hit_sources = _track_hits(uv, conf, segments, fps, audio)
+        source_hits = video_front.audio_hits(args.wav)
+        hit_source = "audio"
     else:
-        hit_times = args.hits - source_offset
-        hit_times = hit_times[(hit_times >= 0) & (hit_times < len(uv) / fps)]
-        hit_sources = ["manual"] * len(hit_times)
+        source_hits = args.hits
+        hit_source = "manual"
+    selected = (source_hits >= source_start) & (source_hits < source_end)
+    hit_times = source_hits[selected] - source_start
 
     torch.set_num_threads(1)
     model = lift.load(args.ckpt, "cpu")
@@ -499,8 +388,7 @@ def main():
     lift_net = (projected_net if net is None
                 else np.where(np.isfinite(net).all(axis=1, keepdims=True), net, projected_net))
     print("Running B, C, and H", flush=True)
-    paths, reports = _reconstruct_segments(uv, conf, segments, hit_times, camera, court, lift_net,
-                                           fps, model)
+    paths, reports = _reconstruct(uv, conf, hit_times, camera, court, lift_net, fps, model)
     results = {
         "fps": fps,
         "img_size": img_size,
@@ -521,7 +409,7 @@ def main():
     _plots(args.out, paths, results)
     (args.out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n",
                                           encoding="utf-8")
-    _print_summary(results, projections, hit_sources)
+    _print_summary(results, projections, hit_source)
 
 
 if __name__ == "__main__":
