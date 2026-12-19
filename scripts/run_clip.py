@@ -71,6 +71,22 @@ def _video_frames(path, interval, stage, *, rgb=True):
         capture.release()
 
 
+def _mask_large_foreground(frames, background):
+    """Suppress player-sized foreground regions during a ball tracking retry."""
+    scale = max(background.shape[:2]) / 1280
+    radius = max(2, round(3 * scale))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
+    for frame in frames:
+        difference = cv2.absdiff(frame, background)
+        foreground = cv2.bitwise_not(cv2.inRange(difference, (0, 0, 0), (22, 22, 22)))
+        regions = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, kernel)
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(regions)
+        large = stats[:, cv2.CC_STAT_AREA] > 280 * scale**2
+        large[0] = False
+        mask = cv2.dilate(large[labels].astype(np.uint8), kernel)
+        yield np.where(mask[..., None], background, frame)
+
+
 def _json_array(values):
     """Convert numeric arrays to lists with JSON null for non-finite entries."""
     values = np.asarray(values)
@@ -374,7 +390,6 @@ def main():
         _video_frames(args.video, args.frames, "Detection"), background=background,
         background_samples=samples,
     )
-    del samples, background
     source_start = args.frames[0] / fps
     source_end = (args.frames[0] + len(uv)) / fps
     if args.hits is None:
@@ -389,6 +404,21 @@ def main():
     if hit_source == "audio+physics":
         print("Labelling audio onsets", flush=True)
         hit_times = physics_fit.label_onsets(uv, conf, camera, fps, onsets)
+        first_hit = hit_times[0] if len(hit_times) else np.inf
+        if len(onsets) and onsets[0] < first_hit:
+            # The tracker can lock onto moving player edges and lose the
+            # opening shots. Retry with large foreground regions masked.
+            retry_frames = _video_frames(args.video, args.frames, "Detection retry")
+            retry_uv, retry_conf = video_front.detect_ball(
+                _mask_large_foreground(retry_frames, background), background=background,
+                background_samples=samples,
+            )
+            retry_hits = physics_fit.label_onsets(retry_uv, retry_conf, camera, fps, onsets)
+            if (len(retry_hits) and len(retry_hits) >= len(hit_times)
+                    and (not len(hit_times) or retry_hits[-1] == hit_times[-1])
+                    and not np.array_equal(retry_hits, hit_times)):
+                uv, conf, hit_times = retry_uv, retry_conf, retry_hits
+    del samples, background
 
     torch.set_num_threads(1)
     model = lift.load(args.ckpt, "cpu")

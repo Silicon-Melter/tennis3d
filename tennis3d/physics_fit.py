@@ -461,6 +461,30 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
                 break
         state = best.x
     best = refine(state)
+    if bounce_before is None and (best.state is None or best.rms > max(2.5, 1.5 * noise)
+                                  or best.mask.sum() < 0.85 * len(times)):
+        # A kink seed can be misleading when the bounce falls just outside
+        # the window or the first detections include clutter. Consider fits
+        # seeded by longer stretches of free flight as well.
+        seed_times, seed_pixels, kinks = _track_seeds(times, pixels)
+        size = len(seed_times)
+        windows = (slice(None), slice(None, max(6, 2 * size // 3)),
+                   slice(min(size // 3, size - 5), None))
+        alternatives = [scored_start(_ballistic_seed(
+            hit, seed_times[window], seed_pixels[window], cam,
+        ), coarse_dt) for window in windows]
+        if kinks and seed_times[0] - hit > 0.06:
+            # The first detected ball may already be above racket height.
+            origin, rays = cam.ray(seed_pixels)
+            for i in kinks:
+                alternatives.extend(scored_start(start, coarse_dt) for start in _bounce_seeds(
+                    hit, seed_times[0], seed_times[i], origin, rays[0], rays[i], (1.6, 2.2), params,
+                ))
+        for _, start in sorted(alternatives, key=lambda item: item[0])[:3]:
+            fitted = solve(start, coarse_mask, coarse_dt, 45, 1e-7, coarse=True)
+            candidate = refine(fitted.x)
+            if candidate.cost < best.cost:
+                best = candidate
     if bounce_before is None or (best.state is not None and has_contact(best.state)):
         return best
 
@@ -673,8 +697,9 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
     """Return the racket hits among the given onset times in seconds.
 
     Detections are (N, 2) pixels with (N,) confidence, sampled at i / fps.
-    Use the earliest onset that can start a complete sequence of shots and
-    minimise robust reprojection cost plus a penalty per hit from that onset.
+    Cover the earliest detection that can start a complete sequence of
+    shots. From there, minimise robust reprojection cost plus a penalty per
+    hit, including when several onsets precede the same first detection.
     This allows a toss before the sequence while preventing a cheaper suffix
     from winning simply because it explains fewer detections.
 
@@ -743,8 +768,10 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
             return np.inf
         if contacts and hitter_side * contacts[0][1][1] > 0:
             return np.inf
-        # The sampler permits the terminal ground contact at the nearest frame.
-        if len(contacts) > 1 and (not final or contacts[1][0] < end - half_frame):
+        # The second contact ends the final shot. A noisy fit can place it
+        # just before the final frame instead of exactly on that frame.
+        if len(contacts) > 2 or (len(contacts) == 2 and contacts[1][0] < (
+                end - 1 / fps if final else end)):
             return np.inf
         return fit.cost
 
@@ -762,8 +789,11 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
                     costs[i], following[i] = cost, j
 
     starts = np.flatnonzero(np.isfinite(costs))
+    if not len(starts):
+        return onsets[:0]
+    starts = starts[offsets[starts] == offsets[starts[0]]]
     selected = []
-    i = starts[0] if len(starts) else count
+    i = starts[np.argmin(costs[starts])]
     while i < count:
         selected.append(i)
         i = following[i]
