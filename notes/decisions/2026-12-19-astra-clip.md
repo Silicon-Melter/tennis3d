@@ -10,3 +10,18 @@
 - Plan tennis-astra: classical front end (line-snapped keypoints, background subtraction plus colour ball detection, audio
   onsets), tested on rendered video with known truth, then a cmd step on the clip.
 - Visualisation of the synthetic benchmark: artifact "Tennis 3D reconstruction" (https://claude.ai/artifact/Sap14iApGQhRb5UMipzCTm).
+
+## First results (2026-12-19 16:40, lead runs on the 3070 with coder try 7 of tennis-astra)
+- Calibration from the court lines: 0.46 px reprojection error. Ball detected in 91% of frames (after the scenery mask and region of interest).
+- Audio onsets (46 in 28 s) catch the bounce sounds as well as the hits, so they are unusable as hit times. The coder did not implement
+  hits from the track. The lead derived 17 hits from track reversals by hand (far hits at v < 230 px, near hits at v > 560 px; of two
+  same-side reversals, the later one is the hit), snapped to audio onsets within 0.12 s:
+  2.741, 4.374, 5.713, 7.167, 8.617, 9.989, 11.585, 12.813, 14.347, 15.464, 16.949, 18.131, 19.878, 21.105, 22.662, 23.989, 26.311.
+  The serve and return in the first 2.7 s are left out.
+- With these hits (results 3070:~/tennis3d-results/astra-v3):
+  - H shot rms 1.8–3.7 px on all 17 shots: **a physical flight (gravity, drag, spin, bounce) fits the generated footage**.
+  - 16 complete shots, all first bounces in, alternating sides. The last shot is cut off by the end of the clip, and its fit is junk.
+  - C: 39–777 px rms. It does not transfer (24 fps against 50 fps in training, plus another camera).
+- **Close call:** the near player's shot at 23.99 s bounces at x = 4.05–4.08 m (singles sideline 4.115 m) at about 24.8 s, so **in by 3–7 cm**
+  (B +0.031 m, H +0.066 m). Frame 595 shows the ball on the right singles sideline (touching = in). It may be the call the critic
+  disputed in Astra's overhead view; not yet checked against Astra's own output.
