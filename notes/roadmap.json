@@ -72,9 +72,9 @@
       "status": "done"
     },
     {
-      "what": "P5c' hits from the ball track (bounce sounds rejected) + Astra rerun",
+      "what": "P5c' hits from track: stopped after 2 failures (rule marks near bounces); physics-labelled onsets proposed",
       "plan": "tennis-astra-hits2",
-      "status": "now"
+      "status": "blocked"
     },
     [
       "later",

@@ -31,3 +31,13 @@
   shot; this is the same platform sensitivity as rally 11002. Open item for physics_fit.
 - The scenery mask has no test. Hits from the track are not in the code yet: plan tennis-astra-hits (sent 2026-12-19).
 - The artifact "Tennis 3D reconstruction" now has the Astra-clip section (overhead path, close call, overlay still).
+
+## Hit detection from the track: stopped after two failures (2026-12-19 18:40)
+- tennis-astra-hits (Codex usage limit) and tennis-astra-hits2 (Sonnet coder, 3 tries) both failed. The hidden tests show the lead's rule
+  is wrong: detected hits sit 0.27–0.30 s from the true hits. Cause: for the near player, the lowest image point of the ball is
+  the BOUNCE, not the hit (after the bounce the ball rises, so it moves up the image, and keeps moving up after the hit). On the
+  real clip, snapping to audio onsets within 0.12 s hid this. The 17 hand hits may therefore contain near-side bounce times;
+  re-check before publishing.
+- Better design, proposed to the owner: let physics label the audio onsets. Every onset is a hit or a bounce. Choose the subset of
+  hits (dynamic programming over onsets, segments of up to 3 onsets) that minimises B's reprojection cost, with a bounce allowed
+  inside each shot. "Physics decides which sounds are hits."
