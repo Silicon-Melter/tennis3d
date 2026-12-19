@@ -14,7 +14,7 @@ import torch
 
 from tennis3d import calib, hybrid, lift, physics_fit, video_front
 from tennis3d.court import (
-    DOUBLES_HALF_WIDTH, HALF_LENGTH, NET_HEIGHT_CENTER, SERVICE_LINE_Y,
+    DOUBLES_HALF_WIDTH, HALF_LENGTH, NET_HEIGHT_CENTER, NET_TOP_POINTS_3D, SERVICE_LINE_Y,
     SINGLES_HALF_WIDTH, is_in,
 )
 
@@ -78,7 +78,7 @@ def _json_array(values):
 
 
 def _margin(xy, receiving_side):
-    """Return signed distance in metres to the receiving singles rectangle."""
+    """Return the ball centre's signed distance to the receiving singles lines in metres."""
     x, y = xy
     distances = np.array([SINGLES_HALF_WIDTH - abs(x), y * receiving_side,
                           HALF_LENGTH - y * receiving_side])
@@ -284,7 +284,10 @@ def _print_summary(results, projections):
 
 def main():
     """Run B, C, and H on a broadcast clip and save JSON, MP4, and PNGs."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Output timestamps are relative to the first selected video frame.",
+    )
     for option in ("video", "wav", "rough", "ckpt", "out"):
         parser.add_argument(f"--{option}", required=True, type=Path)
     parser.add_argument("--frames", type=_frame_range, default=(0, None),
@@ -307,15 +310,19 @@ def main():
     if not np.isfinite(fps) or fps <= 0:
         parser.error("a positive finite frame rate is required")
     rough = json.loads(args.rough.read_text(encoding="utf-8"))
-    if np.shape(rough.get("court_kp_uv")) != (14, 2) or np.shape(rough.get("net_kp_uv")) != (3, 2):
-        parser.error("rough marks must contain court_kp_uv (14, 2) and net_kp_uv (3, 2)")
+    rough_court = rough.get("court_kp_uv")
+    rough_net = rough.get("net_kp_uv")
+    if np.shape(rough_court) != (14, 2):
+        parser.error("rough marks must contain court_kp_uv (14, 2)")
+    if rough_net is not None and np.shape(rough_net) != (3, 2):
+        parser.error("net_kp_uv must have shape (3, 2) when supplied")
 
     print("Sampling background and refining calibration", flush=True)
     background = video_front._sample_background(_video_frames(args.video, args.frames, "Background"))
     if background is None:
         parser.error("the selected video range has no decodable frames")
     img_size = background.shape[1], background.shape[0]
-    court, net, info = video_front.refine_keypoints(background, rough["court_kp_uv"], rough["net_kp_uv"])
+    court, net, info = video_front.refine_keypoints(background, rough_court, rough_net)
     camera = calib.calibrate(court, *img_size, net)
     error = calib.calibration_error(camera, court, net)
     print("Detecting the ball", flush=True)
@@ -329,7 +336,12 @@ def main():
     torch.set_num_threads(1)
     model = lift.load(args.ckpt, "cpu")
     inputs = uv, conf, court, fps
-    context = dict(img_size=img_size, net_kp_uv=net, hit_times=hit_times, model=model)
+    # The lifting model needs all three net features even when the image can't
+    # supply them. Reproject missing points with the camera fitted above.
+    projected_net = camera.project(NET_TOP_POINTS_3D)
+    lift_net = (projected_net if net is None
+                else np.where(np.isfinite(net).all(axis=1, keepdims=True), net, projected_net))
+    context = dict(img_size=img_size, net_kp_uv=lift_net, hit_times=hit_times, model=model)
     print("Running B, C, and H", flush=True)
     start = perf_counter()
     fit_b = physics_fit.fit_rally(uv, conf, camera, fps, hit_times)
@@ -347,7 +359,7 @@ def main():
         "fps": fps,
         "img_size": img_size,
         "court_kp_uv": _json_array(court),
-        "net_kp_uv": _json_array(net),
+        "net_kp_uv": _json_array(net) if net is not None else None,
         "calibration_error_px": error,
         "line_rms_px": info["line_rms_px"] if np.isfinite(info["line_rms_px"]) else None,
         "uv": _json_array(uv),

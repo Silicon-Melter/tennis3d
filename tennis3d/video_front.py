@@ -12,7 +12,8 @@ from scipy.optimize import least_squares
 from scipy.signal import butter, find_peaks, sosfilt, sosfilt_zi
 from scipy.spatial import cKDTree
 
-from .court import COURT_KEYPOINTS_3D
+from . import calib
+from .court import COURT_KEYPOINTS_3D, NET_TOP_POINTS_3D
 
 
 _LINE_ENDPOINTS = ((0, 1), (2, 3), (0, 2), (1, 3), (4, 6), (5, 7),
@@ -105,35 +106,96 @@ def _refine_lines(initial, white, gray):
     return project(keypoints, state), float(rms)
 
 
-def _snap_net(white, rough):
-    """Snap (3, 2) net landmarks to tape top rows within 20 pixels."""
-    snapped = np.asarray(rough, dtype=float).copy()
-    top_edge = white.astype(bool)
-    top_edge[1:] &= white[:-1] == 0
-    height, width = white.shape
-    half_width = max(13, width // 100)
-    for point in snapped:
-        x, y = point
-        if not np.isfinite(point).all():
+def _snap_net(gray, saturation, rough, court):
+    """Return (3, 2) net landmarks in pixels, or None for a court-only fit."""
+    height, width = gray.shape
+    camera = calib.calibrate(court, width, height)
+    ground = NET_TOP_POINTS_3D.copy()
+    ground[:, 2] = 0
+    homography, _ = cv2.findHomography(COURT_KEYPOINTS_3D[:, :2], court)
+    feet = cv2.perspectiveTransform(ground[None, :, :2], homography)[0]
+    # Account for perspective and roll as the point rises above its court-plane foot.
+    rise = camera.project(NET_TOP_POINTS_3D) - camera.project(ground)
+    predicted = feet + rise
+    # Tennis net tape is about five centimetres deep. Below a pixel, its
+    # coverage centroid is better localized than an intensity threshold.
+    band_px = -0.05 * rise[:, 1] / NET_TOP_POINTS_3D[:, 2]
+    rough = np.asarray(rough, dtype=float)
+    snapped = np.full_like(rough, np.nan)
+    half_width = max(6, round(width * 0.008))
+    for i, ((x, y), foot, (_, rough_y)) in enumerate(zip(predicted, feet, rough)):
+        if not np.isfinite([x, y, *foot, rough_y]).all():
             continue
         column = round(x)
-        left, right = max(0, column - half_width), min(width, column + half_width + 1)
-        top = max(0, int(np.ceil(y - 20)))
-        bottom = min(height, int(np.floor(y + 20)) + 1)
-        if left >= right or top >= bottom:
+        # At a post, read the tape just inside the net. The post can occlude
+        # the tape in the very column where the landmark projects.
+        left = column + 2 if i == 0 else column - half_width
+        right = column - 1 if i == 1 else column + half_width + 1
+        columns = np.arange(max(0, left), min(width, right))
+        top = max(1, int(np.ceil(rough_y - 20)))
+        bottom = min(height - 2, int(np.floor(rough_y + 20)), int(np.floor(foot[1])) - 1)
+        if len(columns) < 3 or bottom <= top:
             continue
-        support = top_edge[top:bottom, left:right].sum(axis=1)
-        rows = np.flatnonzero(support >= max(3, support.max() * 0.5)) + top
-        if len(rows):
-            point[1] = rows[np.argmin(abs(rows - y))]
-    return snapped
+        # Align the sloping tape within this narrow patch before combining
+        # columns. At the centre the tape has a different slope on each side.
+        dx = columns - x
+        if i == 2:
+            ends = predicted[(dx >= 0).astype(int)]
+        else:
+            ends = np.broadcast_to(predicted[2], (len(columns), 2))
+        slope = (ends[:, 1] - y) / (ends[:, 0] - x)
+        rows = np.arange(top - 1, bottom + 2)[:, None] + slope * dx
+        rows = np.clip(rows, 0, height - 1)
+        lower = np.floor(rows).astype(int)
+        fraction = rows - lower
+        upper = np.minimum(lower + 1, height - 1)
+        lower_value = gray[lower, columns] - 0.35 * saturation[lower, columns]
+        upper_value = gray[upper, columns] - 0.35 * saturation[upper, columns]
+        profile = np.median(lower_value + fraction * (upper_value - lower_value), axis=1)
+        # A tape band has both a rising and a falling edge. Interpolate the
+        # half-prominence crossing on its upper side for a subpixel top row.
+        max_band = max(3, width / 180)
+        peaks, props = find_peaks(profile, prominence=24, width=(0.5, max_band),
+                                  wlen=2 * int(np.ceil(max_band)) + 3)
+        edges = top - 1 + props["left_ips"]
+        valid = (edges >= rough_y - 20) & (edges <= rough_y + 20)
+        if valid.any():
+            score = props["prominences"] / (1 + abs(edges - y) / 5)
+            best = np.argmax(np.where(valid, score, -np.inf))
+            row = edges[best]
+            if band_px[i] < 1.5:
+                peak = peaks[best]
+                lo, hi = max(0, peak - 2), min(len(profile) - 1, peak + 2)
+                support = np.arange(lo, hi + 1)
+                baseline = np.linspace(profile[lo], profile[hi], len(support))
+                coverage = np.maximum(profile[support] - baseline, 0)
+                if coverage.sum() > 0:
+                    row = top - 1 + np.average(support, weights=coverage) - band_px[i] / 2
+            if abs(row - rough_y) <= 20:
+                snapped[i] = [x, row]
+
+    confident = np.isfinite(snapped).all(axis=1)
+    if confident.all():
+        return snapped
+    unsnapped = np.where(confident[:, None], snapped, rough)
+    retained = snapped if confident.any() else None
+    if np.array_equal(unsnapped, snapped, equal_nan=True):
+        return retained
+
+    def error(net):
+        fitted = camera if net is None else calib.calibrate(court, width, height, net)
+        return calib.calibration_error(fitted, court, net)
+
+    return unsnapped if error(unsnapped) < error(retained) else retained
 
 
 def refine_keypoints(frame_rgb, rough_court_kp, rough_net_kp=None):
     """Refine landmarks in pixels on an (H, W, 3) uint8 RGB image.
 
-    Return court (14, 2), optional net (3, 2), and a dict with line_rms_px.
-    The RMS is NaN when no supporting court stripes are found.
+    Take rough court (14, 2) and optional net (3, 2) pixel coordinates.
+    Return arrays of the same shapes and a dict with line_rms_px. Dropped net
+    rows are NaN, or the net is None if all are dropped. The RMS is NaN when
+    no supporting court stripes are found.
     """
     xy = COURT_KEYPOINTS_3D[:, :2]
     rough = np.asarray(rough_court_kp, dtype=float)
@@ -141,7 +203,7 @@ def refine_keypoints(frame_rgb, rough_court_kp, rough_net_kp=None):
     if valid.sum() < 4:
         raise ValueError("At least four finite court keypoints are required")
     homography, _ = cv2.findHomography(xy[valid], rough[valid])
-    if homography is None:
+    if homography is None or not np.isfinite(homography).all():
         raise ValueError("Court keypoints do not determine a homography")
     initial = cv2.perspectiveTransform(xy[None], homography)[0]
     hsv = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2HSV)
@@ -149,10 +211,7 @@ def refine_keypoints(frame_rgb, rough_court_kp, rough_net_kp=None):
     # Keep anti-aliased stripes visible when a line spans less than one pixel.
     white = ((gray >= 125) & (hsv[..., 1] <= 125)).astype(np.uint8)
     court, rms = _refine_lines(initial, white, gray)
-    net = None
-    if rough_net_kp is not None:
-        tape = (gray >= 125) & (hsv[..., 1] <= 115)
-        net = _snap_net(tape, rough_net_kp)
+    net = None if rough_net_kp is None else _snap_net(gray, hsv[..., 1], rough_net_kp, court)
     return court, net, {"line_rms_px": rms}
 
 
@@ -160,11 +219,11 @@ def _median(samples):
     """Return the median (H, W, 3) uint8 RGB frame, or None for no samples."""
     if not len(samples):
         return None
-    stack = np.stack(samples)
-    background = np.empty_like(stack[0])
+    background = np.empty_like(samples[0])
     for start in range(0, background.shape[0], 64):
         rows = slice(start, start + 64)
-        background[rows] = np.median(stack[:, rows], axis=0, overwrite_input=True)
+        stripe = np.stack([frame[rows] for frame in samples])
+        background[rows] = np.median(stripe, axis=0, overwrite_input=True)
     return background
 
 
@@ -182,7 +241,7 @@ def _sample_background(frames):
     return _median(samples)
 
 
-def _blend_evidence(frame, background, target, foreground):
+def _blend_evidence(frame, background, target, foreground, allow_weak_chroma):
     """Measure colour and luminance changes consistent with a partially covered pixel."""
     rows, columns = np.nonzero(foreground)
     old = background[rows, columns].astype(np.float32)
@@ -198,6 +257,13 @@ def _blend_evidence(frame, background, target, foreground):
     strong = ((along >= 1) & (across <= 0.22 * along + 1.1)
               & (light >= np.maximum(1, 0.18 * along))
               & (along <= norm * 1.15 + 2))
+    # A white player on a blue court can shift chroma in roughly the right
+    # direction, with much more brightening per unit chroma shift than a
+    # yellow ball. Give small frames more slack for chroma subsampling.
+    blend_light = along / norm * np.abs(toward[:, 0])
+    strong &= light <= 1.8 * blend_light + (18 if allow_weak_chroma else 10)
+    if not allow_weak_chroma:
+        strong &= along >= 4
     return rows, columns, along, across, light, strong
 
 
@@ -231,11 +297,18 @@ def _track(frames, background, ball_rgb, min_area, max_area):
     # Use local luma contrast as supporting evidence when chroma is compatible
     # with a heavily attenuated blend. Motion and area still constrain the pick.
     allow_weak_chroma = scale <= 0.85
+    if allow_weak_chroma:
+        background_saturation = cv2.cvtColor(background, cv2.COLOR_RGB2HSV)[..., 1].copy()
     contrast_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    background_edges = cv2.morphologyEx(
+        chroma_background[..., 0], cv2.MORPH_GRADIENT, np.ones((5, 5), dtype=np.uint8),
+    )
     positive = target[0] > chroma_background[..., 0]
     history = []
     track_start = 0
+    last_reliable = -1
     points, confidence = [], []
+    previous_gray = None
     context_radius = 3
     for i, (frame, past, future) in enumerate(_frame_context(frames, context_radius)):
         hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
@@ -255,14 +328,19 @@ def _track(frames, background, ball_rgb, min_area, max_area):
         direct_sat = (hsv[..., 1][direct].astype(float) - saturation) / 255
         evidence[direct] = 0.65 + 0.35 * np.exp(-direct_hue**2 - direct_sat**2)
         rows, columns, along, across, light, strong = _blend_evidence(
-            colors, chroma_background, target, foreground,
+            colors, chroma_background, target, foreground, allow_weak_chroma,
         )
         evidence[rows[strong], columns[strong]] = np.maximum(
             evidence[rows[strong], columns[strong]], 0.18 + 0.62 * np.clip(along[strong] / 32, 0, 1),
         )
         if allow_weak_chroma:
             compatible = (along >= -3) & (across <= 4 + 0.20 * np.maximum(along, 0))
-            compatible &= light >= 2
+            # A bright neutral blob on a neutral background can have near-zero
+            # chroma residual in every direction. Require either a visible
+            # chroma shift toward the ball or a coloured background whose
+            # chroma can plausibly dominate the mixed pixel.
+            background_chroma = background_saturation[rows, columns]
+            compatible &= (light >= 2) & ((along >= 1) | (background_chroma >= 45))
             rr, cc = rows[compatible], columns[compatible]
             response = cv2.absdiff(colors[..., 0], chroma_background[..., 0])
             contrast = cv2.morphologyEx(response, cv2.MORPH_TOPHAT, contrast_kernel)
@@ -270,6 +348,10 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             rr, cc = rr[supported], cc[supported]
             evidence[rr, cc] = np.maximum(evidence[rr, cc], 0.20)
         gray = colors[..., 0]
+        changed = None if previous_gray is None else np.where(
+            positive, cv2.subtract(gray, previous_gray), cv2.subtract(previous_gray, gray),
+        )
+        previous_gray = gray
         past_gray = cv2.cvtColor(past, cv2.COLOR_RGB2GRAY)
         future_gray = cv2.cvtColor(future, cv2.COLOR_RGB2GRAY)
         recent = np.where(positive, cv2.subtract(gray, past_gray), cv2.subtract(past_gray, gray))
@@ -285,17 +367,37 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             x, y, w, h, _ = stats[candidate]
             region = np.s_[y:y + h, x:x + w]
             component = labels[region] == candidate
+            direct_component = component & direct[region]
+            # A ball-coloured core can touch a much brighter foreground edge.
+            if direct_component.any():
+                component = direct_component
             weights = evidence[region][component]
             local_y = difference[region][..., 0][component].astype(float)
             yy, xx = np.nonzero(component)
-            # Chroma has already selected the support. Luminance retains full
-            # spatial resolution in video with subsampled chroma.
-            centers[candidate] = np.average(np.column_stack((xx + x, yy + y)), axis=0,
-                                            weights=weights * (1 + local_y**2))
             score = weights.max()
+            contrast = local_y
             if score < 0.75:
                 motion = novelty[region][component]
-                peak = np.max(np.minimum(local_y, motion + 2))
+                # Codec ringing around static court stripes and net tape
+                # can produce a bright novelty peak without yellow chroma.
+                edge = background_edges[region][component] >= 45
+                transient = np.minimum(local_y, motion + 2)
+                ringing = edge & (weights < 0.45) & (local_y < 25)
+                if changed is not None:
+                    # Inter-frame prediction can leave a bright residue in a
+                    # pixel after a tiny ball moves away.
+                    fresh = changed[region][component]
+                    local_y = np.minimum(local_y, fresh + 0.1 * local_y)
+                near_track = (history and i - history[-1][0] <= 2
+                              and np.linalg.norm(centers[candidate] - history[-1][1]) <= 8 * scale)
+                contrast = np.where(ringing, transient * (0.7 if near_track else 0.4), transient)
+            # Chroma has already selected the support. Luminance retains full
+            # spatial resolution in video with subsampled chroma. Give the
+            # bright core more weight than the faint surrounding pixels.
+            centers[candidate] = np.average(np.column_stack((xx + x, yy + y)), axis=0,
+                                            weights=weights * (1 + local_y**3))
+            if score < 0.75:
+                peak = contrast.max()
                 if peak < 4 and score < 0.3:
                     score = 0
                 else:
@@ -306,6 +408,11 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             scores.append(score)
         scores = np.asarray(scores)
         candidates, scores = candidates[scores > 0], scores[scores > 0]
+        # Faint candidates can bridge brief dropouts, then the track needs
+        # stronger evidence before accepting another faint pick.
+        if i - last_reliable > 2:
+            reliable = scores >= 0.23
+            candidates, scores = candidates[reliable], scores[reliable]
         if history and i - history[-1][0] > 3:
             history.clear()
         if history:
@@ -321,8 +428,8 @@ def _track(frames, background, ball_rgb, min_area, max_area):
             nearby = distances <= gate
             # Very weak blends must lie close to the prediction. Allow
             # stronger observations to establish a change in direction.
-            nearby &= ((scores >= 0.26) | ((scores >= 0.12) & (distances <= 0.55 * gate))
-                       | ((scores >= 0.08) & (distances <= 0.25 * gate)))
+            nearby &= ((scores >= 0.26) | ((scores >= 0.12) & (distances <= 0.40 * gate))
+                       | ((scores >= 0.08) & (distances <= 0.22 * gate)))
             # A weak opening pick can lock onto a moving player edge. During
             # acquisition, give a much stronger candidate a chance to restart.
             nearby_best = scores[nearby].max(initial=0)
@@ -349,13 +456,15 @@ def _track(frames, background, ball_rgb, min_area, max_area):
                 best = np.argmin(np.where(clear_color, distances, np.inf))
             else:
                 # Resolve ambiguous luma peaks using both colour and motion.
-                best = np.argmin(distances / np.sqrt(elapsed) - 10 * np.log(scores))
+                best = np.argmin(distances / np.sqrt(elapsed) - 2.5 * scale * np.log(scores))
         else:
             best = np.argmax(scores)
             track_start = i
         point = centers[candidates[best]]
         points.append(point)
         confidence.append(scores[best])
+        if scores[best] >= 0.23:
+            last_reliable = i
         history = history[-1:] + [(i, point)]
     return np.asarray(points, dtype=float).reshape(-1, 2), np.asarray(confidence, dtype=float)
 
@@ -364,8 +473,10 @@ def detect_ball(frames, *, ball_rgb=(205, 220, 60), min_area=2, max_area=400, ba
     """Track an optic-yellow ball in iterable (H, W, 3) uint8 RGB frames.
 
     A supplied background has the same shape and dtype. Component area bounds
-    are in pixels. Return (N, 2) floating (u, v) pixels and (N,) confidence
-    in [0, 1], with NaN coordinates and zero confidence for missing picks.
+    are in pixels. Otherwise, estimate the background from a bounded sample
+    and spool one-shot iterables to disk for tracking. Return (N, 2) floating
+    (u, v) pixels and (N,) confidence in [0, 1], with NaN coordinates and zero
+    confidence for missing picks.
     """
     if not 1 <= min_area <= max_area:
         raise ValueError("Expected 1 <= min_area <= max_area")
