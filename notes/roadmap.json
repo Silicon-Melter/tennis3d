@@ -72,7 +72,7 @@
    "status": "done"
   },
   {
-   "what": "P5c' hits from track: stopped after 2 failures (rule marks near bounces); physics-labelled onsets proposed",
+   "what": "P5c' hits: physics labels audio onsets (hit vs bounce)",
    "plan": "tennis-astra-onsets",
    "status": "running",
    "note": "hits2 track rule aborted (near low point = bounce); resent as physics-labelled onsets"
