@@ -1,86 +1,87 @@
 {
-  "goal": "Open-source tennis 3D ball reconstruction from one camera (depth / physics / learned), measured on exact synthetic ground truth, for a LinkedIn post answering the GPT-6.3 Astra demo",
-  "steps": [
-    [
-      "done",
-      "Repository set up for the lead",
-      ""
-    ],
-    [
-      "done",
-      "Research: Astra vision hype and monocular 3D tennis literature",
-      "notes/research-2026-12-16-astra-context.md"
-    ],
-    {
-      "what": "P1 simulator: ball physics, rallies, camera, noisy observations, metrics",
-      "plan": "tennis-sim",
-      "status": "done"
-    },
-    {
-      "what": "P1b renderer: synthetic video frames and exact depth maps, return contact heights",
-      "plan": "tennis-render2",
-      "status": "done"
-    },
-    {
-      "what": "P1c realism: anti-aliased ball and lines, net clearance, off-axis depth test",
-      "plan": "tennis-realism",
-      "status": "done"
-    },
-    {
-      "what": "P2 method B: court calibration + physics state estimation",
-      "plan": "tennis-physics",
-      "status": "done"
-    },
-    {
-      "what": "P2b method B robustness: no bounce-free fits of bounced shots",
-      "plan": "tennis-physics-robust",
-      "status": "done"
-    },
-    {
-      "what": "P3 method A: zero-shot monocular depth vs B (GPU eval on 3070)",
-      "plan": "tennis-depth6",
-      "status": "done"
-    },
-    {
-      "what": "P4 method C: learned lifting (18k-step checkpoint; full run pending owner)",
-      "plan": "tennis-lift3",
-      "status": "done"
-    },
-    {
-      "what": "P4b method C full 40k-step training: median 0.182 m (B 0.067 m)",
-      "plan": "tennis-lift-full",
-      "status": "done"
-    },
-    {
-      "what": "P4c method C 120k steps: median 0.121 m (40k 0.182, B 0.067)",
-      "plan": "tennis-lift-long",
-      "status": "done"
-    },
-    {
-      "what": "P5a hybrid C\u2192B + benchmark: H 0.064 m (B 0.067, C 0.182), 2\u00d7 faster than B",
-      "plan": "tennis-bench2",
-      "status": "done"
-    },
-    {
-      "what": "P5a' final bench (120k C): H 0.064 m, B 0.067, C 0.121; H 1.8x faster",
-      "plan": "tennis-bench3",
-      "status": "done"
-    },
-    {
-      "what": "P5c front end + Astra clip (#10): calib 0.46 px, physics fits, close call in by 3-7 cm",
-      "plan": "tennis-astra",
-      "status": "done"
-    },
-    {
-      "what": "P5c' hits from track: stopped after 2 failures (rule marks near bounces); physics-labelled onsets proposed",
-      "plan": "tennis-astra-hits2",
-      "status": "blocked"
-    },
-    [
-      "later",
-      "P5b demo video, real-clip front end, LinkedIn post draft",
-      ""
-    ]
+ "goal": "Open-source tennis 3D ball reconstruction from one camera (depth / physics / learned), measured on exact synthetic ground truth, for a LinkedIn post answering the GPT-6.3 Astra demo",
+ "steps": [
+  [
+   "done",
+   "Repository set up for the lead",
+   ""
   ],
-  "moves": []
+  [
+   "done",
+   "Research: Astra vision hype and monocular 3D tennis literature",
+   "notes/research-2026-12-16-astra-context.md"
+  ],
+  {
+   "what": "P1 simulator: ball physics, rallies, camera, noisy observations, metrics",
+   "plan": "tennis-sim",
+   "status": "done"
+  },
+  {
+   "what": "P1b renderer: synthetic video frames and exact depth maps, return contact heights",
+   "plan": "tennis-render2",
+   "status": "done"
+  },
+  {
+   "what": "P1c realism: anti-aliased ball and lines, net clearance, off-axis depth test",
+   "plan": "tennis-realism",
+   "status": "done"
+  },
+  {
+   "what": "P2 method B: court calibration + physics state estimation",
+   "plan": "tennis-physics",
+   "status": "done"
+  },
+  {
+   "what": "P2b method B robustness: no bounce-free fits of bounced shots",
+   "plan": "tennis-physics-robust",
+   "status": "done"
+  },
+  {
+   "what": "P3 method A: zero-shot monocular depth vs B (GPU eval on 3070)",
+   "plan": "tennis-depth6",
+   "status": "done"
+  },
+  {
+   "what": "P4 method C: learned lifting (18k-step checkpoint; full run pending owner)",
+   "plan": "tennis-lift3",
+   "status": "done"
+  },
+  {
+   "what": "P4b method C full 40k-step training: median 0.182 m (B 0.067 m)",
+   "plan": "tennis-lift-full",
+   "status": "done"
+  },
+  {
+   "what": "P4c method C 120k steps: median 0.121 m (40k 0.182, B 0.067)",
+   "plan": "tennis-lift-long",
+   "status": "done"
+  },
+  {
+   "what": "P5a hybrid C\u2192B + benchmark: H 0.064 m (B 0.067, C 0.182), 2\u00d7 faster than B",
+   "plan": "tennis-bench2",
+   "status": "done"
+  },
+  {
+   "what": "P5a' final bench (120k C): H 0.064 m, B 0.067, C 0.121; H 1.8x faster",
+   "plan": "tennis-bench3",
+   "status": "done"
+  },
+  {
+   "what": "P5c front end + Astra clip (#10): calib 0.46 px, physics fits, close call in by 3-7 cm",
+   "plan": "tennis-astra",
+   "status": "done"
+  },
+  {
+   "what": "P5c' hits from track: stopped after 2 failures (rule marks near bounces); physics-labelled onsets proposed",
+   "plan": "tennis-astra-onsets",
+   "status": "running",
+   "note": "hits2 track rule aborted (near low point = bounce); resent as physics-labelled onsets"
+  },
+  [
+   "later",
+   "P5b demo video, real-clip front end, LinkedIn post draft",
+   ""
+  ]
+ ],
+ "moves": []
 }

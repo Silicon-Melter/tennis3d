@@ -41,3 +41,11 @@
 - Better design, proposed to the owner: let physics label the audio onsets. Every onset is a hit or a bounce. Choose the subset of
   hits (dynamic programming over onsets, segments of up to 3 onsets) that minimises B's reprojection cost, with a bounce allowed
   inside each shot. "Physics decides which sounds are hits."
+
+## 2026-12-20: close call re-checked; physics-labelled onsets sent
+- Frames 570–581 checked by eye: the near player's forehand contact is at frames 574–575 (23.92–23.96 s); the hand hit
+  23.989 s is within 2 frames. The close call (in by 3–7 cm at about 24.8 s) stands. The other 16 hand hits are not checked
+  frame by frame.
+- Owner said go: plan `tennis-astra-onsets` sent to the 3070. Hits are a subset of the audio onsets, chosen by a dynamic
+  program over single-shot physics fits; a segment must cross the net once with its bounce on the receiver's side.
+  Results go to ~/tennis3d-results/astra-v5.
