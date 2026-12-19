@@ -297,6 +297,9 @@ def _print_summary(results, projections, hit_source):
     print(f"Calibration error {results['calibration_error_px']:.2f} px")
     print(f"Detection rate {seen.mean():.1%} ({seen.sum()}/{len(seen)})")
     print("Hits (s) " + (", ".join(f"{time:.3f} ({hit_source})" for time in hits) or "none"))
+    hit_set = set(hits)
+    for time in results["onsets"]:
+        print(f"  Onset {time:.3f} s {'hit' if time in hit_set else 'other'}")
     times = np.arange(len(uv)) / results["fps"]
     for method in _COLORS:
         report = results[method]
@@ -329,8 +332,11 @@ def main():
         parser.add_argument(f"--{option}", required=True, type=Path)
     parser.add_argument("--frames", type=_frame_range, default=(0, None),
                         help="half-open source frame range start:stop (zero-based)")
-    parser.add_argument("--hits", type=_manual_hits,
-                        help="comma-separated hit times in source video seconds")
+    hit_options = parser.add_mutually_exclusive_group()
+    hit_options.add_argument("--hits", type=_manual_hits,
+                             help="comma-separated hit times in source video seconds")
+    hit_options.add_argument("--audio-hits", action="store_true",
+                             help="use every audio onset as a hit")
     parser.add_argument("--fps", type=float, help="override video frame rate in Hz")
     args = parser.parse_args()
 
@@ -372,13 +378,17 @@ def main():
     source_start = args.frames[0] / fps
     source_end = (args.frames[0] + len(uv)) / fps
     if args.hits is None:
-        source_hits = video_front.audio_hits(args.wav)
-        hit_source = "audio"
+        source_onsets = video_front.audio_hits(args.wav)
+        hit_source = "audio" if args.audio_hits else "audio+physics"
     else:
-        source_hits = args.hits
+        source_onsets = args.hits
         hit_source = "manual"
-    selected = (source_hits >= source_start) & (source_hits < source_end)
-    hit_times = source_hits[selected] - source_start
+    selected = (source_onsets >= source_start) & (source_onsets < source_end)
+    onsets = source_onsets[selected] - source_start
+    hit_times = onsets
+    if hit_source == "audio+physics":
+        print("Labelling audio onsets", flush=True)
+        hit_times = physics_fit.label_onsets(uv, conf, camera, fps, onsets)
 
     torch.set_num_threads(1)
     model = lift.load(args.ckpt, "cpu")
@@ -398,6 +408,7 @@ def main():
         "line_rms_px": info["line_rms_px"] if np.isfinite(info["line_rms_px"]) else None,
         "uv": _json_array(uv),
         "conf": conf.tolist(),
+        "onsets": onsets.tolist(),
         "hit_times": hit_times.tolist(),
         **reports,
     }
