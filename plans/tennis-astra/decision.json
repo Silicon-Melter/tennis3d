@@ -1,6 +1,6 @@
 {
  "step": "review",
- "verdict": "redo",
- "note": "Hidden tests pass, but the real clip (~/tennis3d-results/astra-v1, log clip.1.log) shows three defects. Fix them; keep all tests passing. (1) STATIC FALSE DETECTIONS: for long stretches the track locks onto static yellow things in the stands, e.g. uv ~(78,29), (45,12), (1869,30), (10,10), (196,196), for 20+ frames each, while the real ball is visible (frame 0: the serve toss near (900,420) is missed). Fix: (a) suppress static candidates: any location where colour candidates occur in more than ~15% of sampled frames is scenery; mask it; (b) restrict candidates to a region of interest from the refined calibration: the image of the box x in [-DOUBLES_HALF_WIDTH-4, +4], y in [-HALF_LENGTH-7, HALF_LENGTH+7], z in [0, 8] m (the ball in play is never over the side stands at the image top corners); (c) in gating, prefer candidates that move. (2) HITS: audio_hits found 46 onsets in 28 s (every 0.4-0.6 s); bounce sounds and crowd noise also make onsets, so B fits nonsense shots (bounces at (21, 47) m). Derive hits from the TRACK: with this camera behind the baseline, a hit reverses the ball's image-v direction (going away = v decreasing, coming back = v increasing); take reversals of smoothed v velocity that persist for at least 4 frames, at least 0.6 s apart, and refine each hit time to the nearest audio onset within +-80 ms if any. Audio onsets with no track reversal are not hits. Keep --hits as an override. Print the hit times and how each was found. (3) Only fit rally segments with a moving ball; frames outside play (static scene, ball absent) stay NaN. The overlay trail must not be drawn where the method has no estimate. Expected: about 1 hit per 0.9-1.5 s in rallies, B shot rms a few px, bounces inside or near the court.",
- "at": "2026-12-19T16:06:50+0700"
+ "verdict": "accept",
+ "note": "",
+ "at": "2026-12-19T17:56:00+0700"
 }
