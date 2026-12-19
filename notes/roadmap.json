@@ -66,6 +66,11 @@
       "plan": "tennis-bench3",
       "status": "done"
     },
+    {
+      "what": "P5c classical video front end + B/C/H on OpenAI's Astra demo clip",
+      "plan": "tennis-astra",
+      "status": "now"
+    },
     [
       "later",
       "P5b demo video, real-clip front end, LinkedIn post draft",
