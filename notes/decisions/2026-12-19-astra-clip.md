@@ -25,3 +25,9 @@
 - **Close call:** the near player's shot at 23.99 s bounces at x = 4.05–4.08 m (singles sideline 4.115 m) at about 24.8 s, so **in by 3–7 cm**
   (B +0.031 m, H +0.066 m). Frame 595 shows the ball on the right singles sideline (touching = in). It may be the call the critic
   disputed in Astra's overhead view; not yet checked against Astra's own output.
+
+## Merged (PR #10, swe-verify PASS @ f66c771 on x86) and follow-up
+- On ARM (lead-pi) one end-to-end test fails: B 0.70 m against 0.25 m on x86, with identical calibration. B picks a worse minimum on the cut-off last
+  shot; this is the same platform sensitivity as rally 11002. Open item for physics_fit.
+- The scenery mask has no test. Hits from the track are not in the code yet: plan tennis-astra-hits (sent 2026-12-19).
+- The artifact "Tennis 3D reconstruction" now has the Astra-clip section (overhead path, close call, overlay still).

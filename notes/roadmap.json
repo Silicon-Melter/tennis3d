@@ -67,8 +67,13 @@
       "status": "done"
     },
     {
-      "what": "P5c classical video front end + B/C/H on OpenAI's Astra demo clip",
+      "what": "P5c front end + Astra clip (#10): calib 0.46 px, physics fits, close call in by 3-7 cm",
       "plan": "tennis-astra",
+      "status": "done"
+    },
+    {
+      "what": "P5c' hits from the ball track (bounce sounds rejected) + Astra rerun",
+      "plan": "tennis-astra-hits",
       "status": "now"
     },
     [
