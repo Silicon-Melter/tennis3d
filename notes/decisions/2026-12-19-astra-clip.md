@@ -41,3 +41,23 @@
 - Better design, proposed to the owner: let physics label the audio onsets. Every onset is a hit or a bounce. Choose the subset of
   hits (dynamic programming over onsets, segments of up to 3 onsets) that minimises B's reprojection cost, with a bounce allowed
   inside each shot. "Physics decides which sounds are hits."
+
+## 2026-12-20: close call re-checked; physics-labelled onsets sent
+- Frames 570–581 checked by eye: the near player's forehand contact is at frames 574–575 (23.92–23.96 s); the hand hit
+  23.989 s is within 2 frames. The close call (in by 3–7 cm at about 24.8 s) stands. The other 16 hand hits are not checked
+  frame by frame.
+- Owner said go: plan `tennis-astra-onsets` sent to the 3070. Hits are a subset of the audio onsets, chosen by a dynamic
+  program over single-shot physics fits; a segment must cross the net once with its bounce on the receiver's side.
+  Results go to ~/tennis3d-results/astra-v5.
+
+## 2026-12-20: tennis-astra-onsets result: passes its tests, wrong on the real clip; held at review
+- Hidden tests (8, simulated rallies with bounce and noise onsets): pass on coder try 3 (codex). swe-verify running on the 3070.
+- Astra clip (astra-v5): 12 hits labelled vs the 17 hand hits; 7 agree. Nothing before 9.989 s is labelled, and
+  12.31 / 16.49 / 18.487 / 19.501 are picked instead of 12.813 / 16.949 / 18.131 / 19.878.
+- Track 11.4–14.5 s: far hit ~11.55, near BOUNCE ~12.26–12.38 (v 695 then 680), near hit ~12.8, far hit ~14.3.
+  So 12.31 is the bounce: the hand hit 12.813 is right and the labeller is wrong.
+- Cause: the single-shot fit falls into wrong minima on this clip (16.949→18.131 launches at y=0.17 m, at the net;
+  11.585→12.813 launches at y=16.3 m with its bounce on the hitter's side). True segments then fail the net-crossing
+  check, and a wrong chain of valid segments wins. Missing onsets (5.713 and 26.311 have none) break the chain too.
+- Third attempt at automatic hits. Stopped to ask the owner. Next idea: a physical launch prior (hitter |y| >= 6 m,
+  height 0.3–3 m) with seeds there, and allowing a hit without an onset at a cost.
