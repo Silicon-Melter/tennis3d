@@ -861,12 +861,20 @@ def segment_ok(xyz, contacts, *, final=False) -> bool:
     return bool(crossings == 1 or (final and crossings == 0 and toward_net))
 
 
-def track_turns(uv, fps, onsets):
+def track_turns(uv, fps, onsets, *, conf=None):
     """Return frame times of sustained image-row reversals away from onsets."""
     if len(uv) < 7:
         return np.empty(0)
-    rows = np.asarray(uv, dtype=float)[:, 1]
-    rows = np.where(np.isfinite(rows), rows, np.nan)
+    pixels = np.asarray(uv, dtype=float)
+    observed = np.isfinite(pixels).all(axis=1)
+    if conf is not None:
+        conf = np.asarray(conf, dtype=float)
+        observed &= np.isfinite(conf) & (conf > 0)
+    rows = np.where(observed, pixels[:, 1], np.nan)
+    # Interpolate an isolated dropped frame before smoothing so it does
+    # not break a sustained run. Longer gaps still break the run.
+    gaps = np.flatnonzero(observed[:-2] & ~observed[1:-1] & observed[2:]) + 1
+    rows[gaps] = (rows[gaps - 1] + rows[gaps + 1]) / 2
     padded = np.pad(rows, 1, mode="edge")
     left = np.where(np.isfinite(padded[:-2]), padded[:-2], rows)
     right = np.where(np.isfinite(padded[2:]), padded[2:], rows)
@@ -896,6 +904,7 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
     Detections are (N, 2) pixels with (N,) confidence, sampled at i / fps.
     Each shot uses a court-constrained single-shot fit, with one rebound
     allowed. A turn costs silent_penalty, which defaults to three hit penalties.
+    An empty onset list returns no hits.
     Cover the earliest detection that can start a complete sequence of
     shots. From there, minimise robust reprojection cost plus a penalty per
     hit, including when several onsets precede the same first detection.
@@ -915,7 +924,7 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
     uv, conf = np.asarray(uv, dtype=float), np.asarray(conf, dtype=float)
     onsets = np.asarray(onsets)
     onsets = np.unique(onsets[np.isfinite(onsets)])
-    if not uv.size:
+    if not uv.size or not len(onsets):
         return onsets[:0]
     observed = np.isfinite(uv).all(axis=1) & np.isfinite(conf) & (conf > 0)
     detections = np.flatnonzero(observed)
@@ -923,10 +932,8 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
         return onsets[:0]
 
     times = np.arange(len(uv)) / fps
-    turns = track_turns(uv, fps, onsets) if extra_candidates else np.empty(0)
+    turns = track_turns(uv, fps, onsets, conf=conf) if extra_candidates else np.empty(0)
     candidates = np.sort(np.concatenate((onsets, turns))) if len(turns) else onsets
-    if not len(candidates):
-        return candidates
     last_time = times[detections[-1]]
     offsets = np.searchsorted(times[detections], candidates)
     frame_edges = np.searchsorted(times, candidates)

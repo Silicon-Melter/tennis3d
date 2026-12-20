@@ -407,7 +407,7 @@ def main():
     onsets = source_onsets[selected] - source_start
     hit_times = onsets
     if hit_source == "audio+physics":
-        print("Labelling audio onsets", flush=True)
+        print("Labelling audio onsets and image-track turns", flush=True)
         hit_times = physics_fit.label_onsets(uv, conf, camera, fps, onsets)
         first_hit = hit_times[0] if len(hit_times) else np.inf
         if len(onsets) and onsets[0] < first_hit:
@@ -428,7 +428,7 @@ def main():
                 if more_hits or same_finish:
                     uv, conf, hit_times = retry_uv, retry_conf, retry_hits
     del samples, background
-    turns = (physics_fit.track_turns(uv, fps, onsets)
+    turns = (physics_fit.track_turns(uv, fps, onsets, conf=conf)
              if hit_source == "audio+physics" else [])
     hit_sources = np.where(np.isin(hit_times, onsets), "onset", "turn").tolist()
 
