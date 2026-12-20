@@ -1,0 +1,6 @@
+{
+ "step": "coder",
+ "verdict": "redo",
+ "note": "Draw only the FIRST bounce of each shot (shot_stats on the method's xyz), not results[m]['bounces'] (it holds second bounces); a bounce with no finite detection within 0.25 s of it is unobserved: draw nothing for it and show the call as 'no call (ball left view)' - this is the cut-off last shot. Clip every drawing to its own panel (nothing may spill into another panel). Runtime line: 'Hybrid (H): 50 s on CPU for 28 s of video' (method name, rounded seconds, clip length from frame count / fps). Keep all tests passing.",
+ "at": "2026-12-20T17:39:31+0700"
+}
