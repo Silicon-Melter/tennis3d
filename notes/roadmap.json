@@ -72,10 +72,10 @@
    "status": "done"
   },
   {
-   "what": "P5c' hits: physics labels audio onsets (hit vs bounce)",
+   "what": "P5c' hits: hand hits, frame-checked (automatic finders failed on this clip)",
    "plan": "tennis-astra-onsets2",
-   "status": "running",
-   "note": "hits2 track rule aborted (near low point = bounce); resent as physics-labelled onsets"
+   "status": "done",
+   "note": "astra-v7; automatic labeller kept on wip/onsets2 for a real broadcast clip"
   },
   [
    "later",

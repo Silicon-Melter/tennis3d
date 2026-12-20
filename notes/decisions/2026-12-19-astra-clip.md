@@ -78,3 +78,13 @@
   The clip's ball motion does not fit our ball physics well when each shot is fitted alone (AI-generated video, or a depth
   scale error in the calibration). The context-linked fit_rally with hand hits gave 1.8–3.7 px and plausible bounces.
 - Fourth attempt at automatic hits. Not merged; branch base/tennis-onsets and the onsets2 coder commit are kept.
+
+## 2026-12-20: owner chose A: hand hits frame-checked; astra-v7 is the clip result of record
+- All 17 hand hits checked against the ball track (image row ±8 frames) and, where in doubt, the frames. 16 hold.
+  18.131 was 3 frames early: 17.92 s is the near bounce, the near player's contact is about frame 438 → 18.27 s.
+- astra-v7 (master e712e3b, board-job astra-clip-v7, hits as above with 18.27): calibration 0.46 px; B shot rms 1.0–4.0 px,
+  H 1.8–3.7 px. H: the first bounce of all 16 complete shots is in, sides alternate. B shot 8 (14.35 s) kept only 6 points and put its
+  bounce at y = 1.16 m; H fixes it (25 points, bounce in). The last shot (26.31 s) is cut off; its fitted bounce is meaningless.
+- Close call unchanged: shot at 23.99 s lands x = 4.084 (B) / 4.049 (H) against the singles line 4.115 → in by 3.1 / 6.6 cm.
+- Limit: hit times are hand-picked (checked). Far hits are judged to ±2 frames; fit_rally holds the launch to ±30 ms.
+- tennis-astra-onsets2 aborted; its code kept on branch wip/onsets2 (and base/tennis-onsets). Artifact updated to v7.
