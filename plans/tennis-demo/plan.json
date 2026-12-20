@@ -1,0 +1,13 @@
+{
+ "plan": "tennis-demo",
+ "title": "Demo video: OpenAI's clip side by side with our 3D reconstruction",
+ "base": "master",
+ "steps": [
+  {"id": "tests", "kind": "tests", "brief": "briefs/tests.md", "scope": ["tests/test_demo.py"]},
+  {"id": "coder", "kind": "coder", "needs": ["tests"], "tests": "tests", "brief": "briefs/coder.md",
+   "scope": ["tennis3d/demo.py", "scripts/demo_video.py"], "retries": 2, "timeout_min": 120},
+  {"id": "demo", "kind": "cmd", "needs": ["coder"], "res": "cpu", "timeout_min": 60, "expect": "pass",
+   "run": "mkdir -p ~/tennis3d-results/demo-v1 && OMP_NUM_THREADS=4 ~/.venvs/tennis3d/bin/python scripts/demo_video.py --video ~/tennis3d-data/astra/clip.mp4 --results ~/tennis3d-results/astra-v7/results.json --out ~/tennis3d-results/demo-v1/demo.mp4 --method H --slowmo 24.5:25.2:4 --title 'Same clip, rebuilt in 3D with classical CV + physics' && OMP_NUM_THREADS=4 ~/.venvs/tennis3d/bin/python scripts/demo_video.py --video ~/tennis3d-data/astra/clip.mp4 --results ~/tennis3d-results/astra-v7/results.json --out ~/tennis3d-results/demo-v1/demo-audio.mp4 --method H --wav ~/tennis3d-data/astra/clip.wav --title 'Same clip, rebuilt in 3D with classical CV + physics'"},
+  {"id": "review", "kind": "review", "needs": ["demo"]}
+ ]
+}
