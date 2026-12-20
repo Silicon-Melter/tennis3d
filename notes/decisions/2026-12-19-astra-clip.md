@@ -68,3 +68,13 @@
   branch base/tennis-onsets, the base of tennis-astra-onsets2.
 - tennis-astra-onsets2: launch prior (|y| >= 6 m, z 0.3–3 m, bounded, seeds at both ends), silent hits at image-track
   turns (3x penalty), public segment_ok with direct tests, high-camera simulated tests. Clip rerun to astra-v6.
+
+## 2026-12-20: tennis-astra-onsets2: tests pass (32), real clip worse (2 hits); stopped, owner asked
+- astra-v6 labelled only 26.644 (onset) and 27.771 (turn). The DP keeps only the earliest start with an UNBROKEN valid
+  chain to the clip end, so one bad segment discards everything before it.
+- fit_segment on the 16 hand-hit pairs: 13 valid. Invalid: 9.989→11.585, 18.131→19.878, 23.989→26.311, each with a second
+  contact near the receiver's baseline (ball low at the end of the window).
+- 9 of 16 fitted launches sit on a bound: far shots at y = 6.0 m (true hitter ~12 m), near shots at y = −18…−20 m or z = 3.0.
+  The clip's ball motion does not fit our ball physics well when each shot is fitted alone (AI-generated video, or a depth
+  scale error in the calibration). The context-linked fit_rally with hand hits gave 1.8–3.7 px and plausible bounces.
+- Fourth attempt at automatic hits. Not merged; branch base/tennis-onsets and the onsets2 coder commit are kept.
