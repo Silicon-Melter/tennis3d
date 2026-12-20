@@ -305,7 +305,7 @@ def _plots(out, paths, reports):
             raise OSError(f"Could not write {target}")
 
 
-def _print_summary(results, projections, hit_source):
+def _print_summary(results, projections, hit_source, turns):
     """Print calibration, detection, and per-shot reprojection errors in pixels."""
     uv = np.asarray(results["uv"], dtype=float)
     seen = np.asarray(results["conf"]) > 0
@@ -314,8 +314,10 @@ def _print_summary(results, projections, hit_source):
     print(f"Detection rate {seen.mean():.1%} ({seen.sum()}/{len(seen)})")
     print("Hits (s) " + (", ".join(f"{time:.3f} ({hit_source})" for time in hits) or "none"))
     hit_set = set(hits)
-    for time in results["onsets"]:
-        print(f"  Onset {time:.3f} s {'hit' if time in hit_set else 'other'}")
+    candidates = [(time, "onset") for time in results["onsets"]]
+    candidates.extend((time, "turn") for time in turns)
+    for time, source in sorted(candidates):
+        print(f"  Candidate {time:.3f} s {'hit' if time in hit_set else 'other'} {source}")
     times = np.arange(len(uv)) / results["fps"]
     for method in _COLORS:
         report = results[method]
@@ -421,6 +423,9 @@ def main():
                         and not np.array_equal(retry_hits, hit_times)):
                     uv, conf, hit_times = retry_uv, retry_conf, retry_hits
     del samples, background
+    turns = (physics_fit.track_turns(uv, fps, onsets)
+             if hit_source == "audio+physics" else [])
+    hit_sources = np.where(np.isin(hit_times, onsets), "onset", "turn").tolist()
 
     torch.set_num_threads(1)
     model = lift.load(args.ckpt, "cpu")
@@ -442,6 +447,7 @@ def main():
         "conf": conf.tolist(),
         "onsets": onsets.tolist(),
         "hit_times": hit_times.tolist(),
+        "hit_sources": hit_sources,
         **reports,
     }
 
@@ -452,7 +458,7 @@ def main():
     _plots(args.out, paths, results)
     (args.out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n",
                                           encoding="utf-8")
-    _print_summary(results, projections, hit_source)
+    _print_summary(results, projections, hit_source, turns)
 
 
 if __name__ == "__main__":

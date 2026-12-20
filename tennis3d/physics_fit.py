@@ -206,6 +206,33 @@ def _initial_states(hit, times, pixels, cam, params, previous):
     yield _ballistic_seed(hit, times[:prefix], pixels[:prefix], cam)
 
 
+def _court_launch_seeds(hit, times, pixels, cam, side):
+    # Estimate velocity from the opening track, with the first point on its
+    # camera ray and the launch (back-extrapolated to hit) at a fixed court y.
+    size = max(6, np.searchsorted(times, times[0] + 0.16, side="right"))
+    elapsed = times[:size] - hit
+    first = elapsed[0]
+    origin, rays = cam.ray(pixels[:size])
+    ray = rays[0]
+    if abs(ray[1]) < 1e-8:
+        return
+    projections = np.eye(3) - rays[:, :, None] * rays[:, None, :]
+    design = (elapsed - first)[:, None, None] * np.eye(3)
+    design[:, :, 1] += first * ray / ray[1]
+    design = (projections @ design).reshape(-1, 3)
+    gravity = np.column_stack((np.zeros((size, 2)), -G / 2 * (elapsed**2 - first**2)))
+    for y in side * np.array([8, 10, 12, 14]):
+        base = (y - origin[1]) / ray[1]
+        rhs = -(projections @ (base * ray + gravity)[:, :, None]).ravel()
+        velocity = np.linalg.lstsq(design, rhs, rcond=None)[0]
+        velocity = np.clip(velocity, -_VELOCITY_LIMIT, _VELOCITY_LIMIT)
+        depth = base + first * velocity[1] / ray[1]
+        if depth > 0:
+            launch = origin + depth * ray - first * velocity
+            launch[2] += G / 2 * first**2
+            yield np.r_[hit, launch, velocity, np.zeros(3)]
+
+
 def _bounce_seeds(hit, first, contact, origin, first_ray, contact_ray, heights, params):
     """Shoot through the ground ray at contact (s) from launch heights (m)."""
     landing = _on_plane(origin, contact_ray, params.radius)
@@ -299,12 +326,20 @@ class _Solution:
 
 
 def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
-              bounce_before=None, initial=None, link=None, single_shot=False):
+              bounce_before=None, initial=None, link=None, single_shot=False, launch_side=0):
     """Fit a shot from pixel observations at times in seconds."""
     end = times[-1]
     limits = np.repeat([_VELOCITY_LIMIT, 4000.0], 3)
     lower = np.r_[hit - 0.03, -np.inf, -np.inf, params.radius, -limits]
     upper = np.r_[hit + 0.03, np.full(3, np.inf), limits]
+    if launch_side:
+        if launch_side > 0:
+            lower[2] = 6.0
+        else:
+            upper[2] = -6.0
+        lower[3], upper[3] = max(params.radius, 0.3), 3.0
+        if lower[3] >= upper[3]:
+            return _Solution(None, np.zeros(len(times), dtype=bool))
     scale = np.array([0.02, 2, 5, 1, 5, 20, 5, 150, 150, 150])
 
     if previous is not None:
@@ -430,8 +465,10 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
             return _Solution(None, mask)
         return measured(state, mask, residual)
 
-    starts = [scored_start(state, coarse_dt)
-              for state in _initial_states(hit, times, pixels, cam, params, previous)]
+    seeds = list(_initial_states(hit, times, pixels, cam, params, previous))
+    if launch_side:
+        seeds.extend(_court_launch_seeds(hit, times, pixels, cam, launch_side))
+    starts = [scored_start(state, coarse_dt) for state in seeds]
     starts.sort(key=lambda item: item[0])
     best = None
     tried = []
@@ -558,14 +595,19 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
 
 
 def _fit_window(times, uv, conf, indices, hit, cam, params, previous, terminal, *,
-                bounce_before=None, initial=None, link=None, single_shot=True):
+                bounce_before=None, initial=None, link=None, single_shot=True, launch_prior=False):
     """Fit the observed frames in a window using the rally's shot solver."""
     if len(indices) < 6:
         return _Solution(None, np.ones(len(indices), dtype=bool))
-    return _fit_shot(
-        times[indices], uv[indices], conf[indices], hit, cam, params, previous, terminal,
-        bounce_before=bounce_before, initial=initial, link=link, single_shot=single_shot,
-    )
+
+    def fit(side=0):
+        return _fit_shot(
+            times[indices], uv[indices], conf[indices], hit, cam, params, previous, terminal,
+            bounce_before=bounce_before, initial=initial, link=link,
+            single_shot=single_shot, launch_side=side,
+        )
+
+    return min((fit(-1), fit(1)), key=lambda solution: solution.cost) if launch_prior else fit()
 
 
 def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams | None = None,
@@ -710,12 +752,88 @@ def fit_rally(uv, conf, cam: Camera, fps: float, hit_times, params: BallParams |
     return result
 
 
+@dataclass
+class _SegmentFit:
+    launch: np.ndarray
+    cost: float
+    xyz: np.ndarray
+    contacts: list[np.ndarray]
+
+
+def fit_segment(uv, conf, cam, fps, t_start, t_end, params=None):
+    """Fit one shot to detections in [t_start, t_end), with times in seconds.
+
+    Return the launch position, reprojection cost, path at detection times,
+    and contacts before t_end, or None if the window cannot be fitted.
+    """
+    if not np.isfinite(fps) or fps <= 0:
+        raise ValueError("fps must be positive and finite")
+    params = BallParams() if params is None else params
+    uv, conf = np.asarray(uv, dtype=float), np.asarray(conf, dtype=float)
+    if not uv.size:
+        return None
+    times = np.arange(len(uv)) / fps
+    observed = np.isfinite(uv).all(axis=1) & np.isfinite(conf) & (conf > 0)
+    indices = np.flatnonzero(observed & (times >= t_start) & (times < t_end))
+    fit = _fit_window(times, uv, conf, indices, t_start, cam, params, None, 0.0,
+                      launch_prior=True)
+    if fit.state is None:
+        return None
+    xyz, contacts = _trajectory(fit.state, times[indices], t_end, params, 0.002,
+                                stop_at_second_contact=True)
+    return _SegmentFit(fit.state[1:4], fit.cost, xyz,
+                       [pos for time, pos in contacts if time < t_end])
+
+
+def segment_ok(xyz, contacts, *, final=False) -> bool:
+    """Check net crossings and ground contacts that precede the shot's end."""
+    xyz = np.asarray(xyz)
+    y = xyz[:, 1]
+    if len(y) < 2 or not np.isfinite(y).all() or y[0] == 0:
+        return False
+    hitter_side = np.sign(y[0])
+    if len(contacts) > 1 or (len(contacts) and np.sign(contacts[0][1]) != -hitter_side):
+        return False
+    sides = np.sign(y[y != 0])
+    crossings = np.count_nonzero(sides[1:] != sides[:-1])
+    toward_net = hitter_side * y[-1] > 0 and hitter_side * (y[-1] - y[-2]) < 0
+    return bool(crossings == 1 or (final and crossings == 0 and toward_net))
+
+
+def track_turns(uv, fps, onsets):
+    """Return frame times of sustained image-row reversals away from onsets."""
+    if len(uv) < 7:
+        return np.empty(0)
+    rows = np.asarray(uv, dtype=float)[:, 1]
+    padded = np.pad(rows, 1, mode="edge")
+    left = np.where(np.isfinite(padded[:-2]), padded[:-2], rows)
+    right = np.where(np.isfinite(padded[2:]), padded[2:], rows)
+    direction = np.sign(np.diff((left + rows + right) / 3))
+    edges = np.r_[0, np.flatnonzero(direction[1:] != direction[:-1]) + 1, len(direction)]
+    turns = []
+    for start, stop in zip(edges[:-1], edges[1:]):
+        if stop - start < 3 or stop == len(direction) or abs(direction[start]) != 1:
+            continue
+        # A flat extremum can fall between frames after averaging.
+        resume = stop
+        if direction[stop] == 0:
+            resume = edges[np.searchsorted(edges, stop) + 1]
+        if resume + 3 > len(direction):
+            continue
+        if np.all(direction[resume:resume + 3] == -direction[start]):
+            turns.append(((stop + resume) // 2) / fps)
+    onsets = np.asarray(onsets)
+    return np.array([t for t in turns if np.all(np.abs(t - onsets) > 0.15)], dtype=float)
+
+
 def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
-                 hit_penalty=None, max_shot_s=3.0) -> np.ndarray:
-    """Return the racket hits among the given onset times in seconds.
+                 hit_penalty=None, max_shot_s=3.0, silent_penalty=None,
+                 extra_candidates=True) -> np.ndarray:
+    """Return racket hits among audio onsets and optional image-row turns.
 
     Detections are (N, 2) pixels with (N,) confidence, sampled at i / fps.
-    Each shot uses the single-shot rally fit, with one rebound allowed.
+    Each shot uses a court-constrained single-shot fit, with one rebound
+    allowed. A turn costs silent_penalty, which defaults to three hit penalties.
     Cover the earliest detection that can start a complete sequence of
     shots. From there, minimise robust reprojection cost plus a penalty per
     hit, including when several onsets precede the same first detection.
@@ -735,7 +853,7 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
     uv, conf = np.asarray(uv, dtype=float), np.asarray(conf, dtype=float)
     onsets = np.asarray(onsets)
     onsets = np.unique(onsets[np.isfinite(onsets)])
-    if not uv.size or not len(onsets):
+    if not uv.size:
         return onsets[:0]
     observed = np.isfinite(uv).all(axis=1) & np.isfinite(conf) & (conf > 0)
     detections = np.flatnonzero(observed)
@@ -743,10 +861,14 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
         return onsets[:0]
 
     times = np.arange(len(uv)) / fps
+    turns = track_turns(uv, fps, onsets) if extra_candidates else np.empty(0)
+    candidates = np.sort(np.concatenate((onsets, turns))) if len(turns) else onsets
+    if not len(candidates):
+        return candidates
     last_time = times[detections[-1]]
-    offsets = np.searchsorted(times[detections], onsets)
-    frame_edges = np.searchsorted(times, onsets)
-    count = len(onsets)
+    offsets = np.searchsorted(times[detections], candidates)
+    frame_edges = np.searchsorted(times, candidates)
+    count = len(candidates)
     half_frame = 0.5 / fps
     if hit_penalty is None:
         noise = pixel_noise(np.where(observed[:, None], uv, np.nan), fps)
@@ -754,12 +876,16 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
         max_obs = min(len(detections), np.floor(max_shot_s * fps) + 1)
         variance = np.max(conf[detections]) * (noise / 2)**2
         hit_penalty = 2 * (max_obs + 1) * _soft_l1(variance)[0]
+    if silent_penalty is None:
+        silent_penalty = 3 * hit_penalty
+    penalties = np.where(np.isin(candidates, turns), silent_penalty, hit_penalty)
 
     @cache
-    def fit_segment(i, stop, terminal):
+    def fit_candidate(i, stop, terminal):
         # Several boundaries in a detection gap can share this exact fit.
         indices = detections[offsets[i]:stop]
-        return _fit_window(times, uv, conf, indices, float(onsets[i]), cam, params, None, terminal)
+        return _fit_window(times, uv, conf, indices, float(candidates[i]), cam, params, None,
+                           terminal, launch_prior=True)
 
     def segment(i, j):
         final = j == count
@@ -767,44 +893,42 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
         indices = detections[offsets[i]:stop]
         last_frame = detections[-1] if final else frame_edges[j] - 1
         terminal = half_frame if len(indices) and indices[-1] == last_frame else 0.0
-        fit = fit_segment(i, stop, terminal)
+        fit = fit_candidate(i, stop, terminal)
         if fit.state is None or not np.isfinite(fit.cost):
             return np.inf
 
         # Check the simulated flight between the detections, including gaps.
-        start = max(times[indices[0]], fit.state[0])
+        start = fit.state[0]
         end = times[indices[-1]]
         if start >= end:
             return np.inf
         dt = 0.002
         query = np.linspace(start, end, 1 + int(np.ceil((end - start) / dt)))
+        boundary = end + terminal if final else candidates[j]
         xyz, contacts = _trajectory(
-            fit.state, query, end + terminal, params, dt, stop_at_second_contact=True,
+            fit.state, query, boundary, params, dt, stop_at_second_contact=True,
         )
-        sides = np.sign(xyz[:, 1])
-        sides = sides[sides != 0]
-        crossings = np.count_nonzero(sides[1:] != sides[:-1])
-        hitter_side = np.sign(fit.state[2])
-        before_net = (final and crossings == 0 and len(sides) and sides[-1] == hitter_side
-                      and hitter_side * (xyz[-1, 1] - xyz[-2, 1]) < 0)
-        if crossings != 1 and not before_net:
-            return np.inf
-        if contacts and hitter_side * contacts[0][1][1] > 0:
-            return np.inf
-        return fit.cost
+        # A second bounce that occurs in the last sampling interval is the
+        # terminal point. Any earlier contact would leave multiple frames
+        # after the second bounce.
+        if final and len(contacts) == 2 and contacts[-1][0] > end - 1 / fps:
+            contacts = contacts[:1]
+        contacts = [pos for time, pos in contacts if time < boundary]
+        return fit.cost if segment_ok(xyz, contacts, final=final) else np.inf
 
     costs = np.full(count, np.inf)
     following = np.full(count, count, dtype=int)
     for i in range(count - 1, -1, -1):
-        if len(detections) - offsets[i] >= 6 and last_time - onsets[i] <= max_shot_s:
-            costs[i] = segment(i, count) + hit_penalty
+        penalty = penalties[i]
+        if len(detections) - offsets[i] >= 6 and last_time - candidates[i] <= max_shot_s:
+            costs[i] = segment(i, count) + penalty
         for j in range(i + 1, count):
-            if onsets[j] - onsets[i] > max_shot_s:
+            if candidates[j] - candidates[i] > max_shot_s:
                 break
             # The segment loss is nonnegative. A suffix that is already more
             # expensive than the incumbent cannot improve it.
-            if hit_penalty + costs[j] < costs[i] and offsets[j] - offsets[i] >= 6:
-                cost = segment(i, j) + hit_penalty + costs[j]
+            if penalty + costs[j] < costs[i] and offsets[j] - offsets[i] >= 6:
+                cost = segment(i, j) + penalty + costs[j]
                 if cost < costs[i]:
                     costs[i], following[i] = cost, j
 
@@ -817,7 +941,7 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
     while i < count:
         selected.append(i)
         i = following[i]
-    return onsets[selected]
+    return candidates[selected]
 
 
 def reconstruct(uv, conf, cam_or_kp, fps, events=None, *, img_size=None,
