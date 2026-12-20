@@ -45,7 +45,8 @@ class FitResult:
     _contacts: list = field(default_factory=list, init=False, repr=False)
 
 
-def _trajectory(state, times, end, params, dt, *, stop_at_second_contact=False):
+def _trajectory(state, times, end, params, dt, *, stop_at_second_contact=False,
+                stop_at_ground=True):
     """Sample piecewise flights, optionally ending play after one rebound."""
     hit = state[0]
     pos, vel, spin = state[1:4], state[4:7], state[7:]
@@ -56,9 +57,10 @@ def _trajectory(state, times, end, params, dt, *, stop_at_second_contact=False):
     while True:
         local, positions, velocities = simulate_flight(
             pos, vel, spin, params, dt=dt, t_max=max(end - start, 0.0),
+            stop_at_ground=stop_at_ground,
         )
         stop = start + local[-1]
-        landed = positions[-1, 2] == params.radius and velocities[-1, 2] <= 0
+        landed = stop_at_ground and positions[-1, 2] == params.radius and velocities[-1, 2] <= 0
         last = np.searchsorted(times, stop, side="right") if landed else len(times)
         if last > first:
             if local[0] == local[-1]:
@@ -233,19 +235,24 @@ def _court_launch_seeds(hit, times, pixels, cam, side):
             yield np.r_[hit, launch, velocity, np.zeros(3)]
 
 
-def _bounce_seeds(hit, first, contact, origin, first_ray, contact_ray, heights, params):
+def _bounce_seeds(hit, first, contact, origin, first_ray, contact_ray, heights, params, *,
+                  topspin=0.0):
     """Shoot through the ground ray at contact (s) from launch heights (m)."""
     landing = _on_plane(origin, contact_ray, params.radius)
     if landing is None:
         return
     duration = contact - first
-    spin = np.zeros(3)
     for height in heights:
         launch = _on_plane(origin, first_ray, height)
         if launch is None:
             continue
         vel = (landing - launch) / duration
         vel[2] += G * duration / 2
+        spin = np.zeros(3)
+        if topspin:
+            speed = np.linalg.norm(vel[:2])
+            if speed:
+                spin[:2] = topspin * np.array([-vel[1], vel[0]]) / speed
         # Correct the gravity-only seed for drag before shooting.
         for _ in range(4):
             if np.linalg.norm(vel) > 200:
@@ -256,6 +263,24 @@ def _bounce_seeds(hit, first, contact, origin, first_ray, contact_ray, heights, 
             vel += 1.2 * (landing - xyz[-1]) / duration
         if np.linalg.norm(vel) <= 200:
             yield np.r_[hit, launch - (first - hit) * vel, vel, spin]
+
+
+def _contact_cue_seeds(hit, times, pixels, cam, params, onsets):
+    # An image kink or an onset inside the window can seed a ground contact.
+    # The optimized contact is free to move or disappear.
+    times, pixels, kinks = _track_seeds(times, pixels)
+    cues = np.union1d(onsets, times[kinks])
+    cues = cues[(cues >= times[0] + 0.13) & (cues <= times[-1])]
+    if not len(cues):
+        return
+    contact_pixels = np.column_stack([np.interp(cues, times, coord) for coord in pixels.T])
+    origin, rays = cam.ray(np.vstack((pixels[0], contact_pixels)))
+    for time, ray in zip(cues, rays[1:]):
+        for topspin in (0.0, 250.0):
+            yield from _bounce_seeds(
+                hit, times[0], time, origin, rays[0], ray, (0.6, 0.9, 1.3), params,
+                topspin=topspin,
+            )
 
 
 def _wide_bounce_seeds(hit, times, pixels, end, cam, params, previous, fitted_height):
@@ -326,7 +351,8 @@ class _Solution:
 
 
 def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
-              bounce_before=None, initial=None, link=None, single_shot=False, launch_side=0):
+              bounce_before=None, initial=None, link=None, single_shot=False, launch_side=0,
+              contact_seeds=()):
     """Fit a shot from pixel observations at times in seconds."""
     end = times[-1]
     limits = np.repeat([_VELOCITY_LIMIT, 4000.0], 3)
@@ -354,12 +380,13 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
     preweight = np.minimum(1.0, (16 + span) / np.maximum(deviation, 1))
     noise = np.quantile(deviation[1:-1], 0.35)
 
-    def errors(state, query, target, dt, at_end=False):
+    def errors(state, query, target, dt, at_end=False, airborne=False):
         if at_end:
             query = np.r_[query, bounce_before]
         horizon = bounce_before if at_end else end + terminal
         xyz, contacts = _trajectory(
             state, query, horizon, params, dt, stop_at_second_contact=single_shot,
+            stop_at_ground=not airborne,
         )
         endpoint = xyz[-1] if at_end else None
         if at_end:
@@ -374,7 +401,7 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         residual = projected - target + np.minimum(depth - 0.001, 0) * 1000
         return residual, endpoint
 
-    def solve(start, mask, dt, budget, tolerance, coarse=False, height=None):
+    def solve(start, mask, dt, budget, tolerance, coarse=False, height=None, airborne=False):
         query, target = times[mask], pixels[mask]
         weights = np.sqrt((conf * preweight**2 if coarse else conf)[mask, None])
         end_link = link is not None and link[0] == "end"
@@ -382,7 +409,8 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         def residual(state):
             # Choosing a launch time along the same flight is a gauge freedom.
             # The audio prior selects a point on that flight.
-            residual, endpoint = errors(state, query, target, dt, at_end=end_link)
+            residual, endpoint = errors(state, query, target, dt, at_end=end_link,
+                                        airborne=airborne)
             track = (residual * weights).ravel()
             audio = (state[0] - hit) / 0.015
             if link is not None:
@@ -396,22 +424,27 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         lo, hi = lower.copy(), upper.copy()
         if height is not None:
             lo[3], hi[3] = height - 1e-5, height + 1e-5
+        # On noisier candidate tracks, keep distant residuals influential
+        # during seed search. The inlier fit and final score use the usual loss.
+        loss_scale = 12 if launch_side and coarse and noise >= 0.35 else 2
         return least_squares(
             residual, start, bounds=(lo, hi), x_scale=scale,
-            loss=_soft_l1, f_scale=2, max_nfev=budget,
+            loss=_soft_l1, f_scale=loss_scale, max_nfev=budget,
             ftol=tolerance, xtol=tolerance, gtol=tolerance, diff_step=1e-5,
         )
 
     coarse_mask = np.ones(len(times), dtype=bool)
     if terminal and len(times) > 6 and end - hit > 1:
         coarse_mask[-1] = False
-    # Independent windows use larger steps during the search. Final residuals
-    # and the net-crossing check use the 2 ms trajectory.
-    coarse_dt = 0.008 if single_shot else 0.004
+    # Candidate windows have many more fits than a rally with known hits.
+    # Use coarser RK4 steps for their search and score on the 2 ms trajectory.
+    coarse_dt = 0.024 if launch_side else (0.008 if single_shot else 0.004)
     dt = 0.002
-    refine_dt = 0.004 if noise > 0.65 and (
-        bounce_before is not None or link is not None or single_shot
-    ) else dt
+    refine_dt = dt
+    if launch_side:
+        refine_dt = 0.012
+    elif noise > 0.65 and (bounce_before is not None or link is not None or single_shot):
+        refine_dt = 0.004
 
     def has_contact(state, step=dt):
         duration = bounce_before - state[0]
@@ -437,7 +470,9 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
         residual, _ = errors(state, times, pixels, dt)
         mask = np.linalg.norm(residual, axis=1) <= 8
         while mask.sum() >= 6:
-            state = solve(state, mask, refine_dt, 65 if link is None else 35, 1e-10).x
+            budget = 24 if launch_side else (65 if link is None else 35)
+            tolerance = 1e-7 if launch_side else 1e-10
+            state = solve(state, mask, refine_dt, budget, tolerance).x
             residual, _ = errors(state, times, pixels, dt)
             keep = mask & (np.linalg.norm(residual, axis=1) <= 8)
             if np.array_equal(mask, keep):
@@ -468,12 +503,15 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
     seeds = list(_initial_states(hit, times, pixels, cam, params, previous))
     if launch_side:
         seeds.extend(_court_launch_seeds(hit, times, pixels, cam, launch_side))
+        seeds.extend(_contact_cue_seeds(hit, times, pixels, cam, params, contact_seeds))
     starts = [scored_start(state, coarse_dt) for state in seeds]
     starts.sort(key=lambda item: item[0])
     best = None
     tried = []
-    for _, state in starts[:4]:
-        fitted = solve(state, coarse_mask, coarse_dt, 30, 1e-7, coarse=True)
+    start_count = 2 if launch_side else 4
+    for _, state in starts[:start_count]:
+        fitted = solve(state, coarse_mask, coarse_dt, 20 if launch_side else 30,
+                       1e-6 if launch_side else 1e-7, coarse=True)
         tried.append(fitted.x)
         if best is None or fitted.cost < best.cost:
             best = fitted
@@ -486,10 +524,9 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
     state = best.x
     residual, _ = errors(state, times, pixels, dt)
     residual = np.linalg.norm(residual, axis=1)
-    _, contacts = _trajectory(
-        state, times[:0], end, params, dt, stop_at_second_contact=single_shot,
-    )
-    if not contacts and noise < 0.35 and 1e-5 < np.median(residual) < 0.18:
+    if not launch_side and noise < 0.35 and 1e-5 < np.median(residual) < 0.18 and not (
+        _trajectory(state, times[:0], end, params, dt, stop_at_second_contact=single_shot)[1]
+    ):
         # Short flights can have nearly indistinguishable reprojections at
         # several depths. Explore other depths before releasing all variables.
         center = cam.center()
@@ -512,6 +549,24 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
                 break
         state = best.x
     best = refine(state)
+    weak_fit = (best.state is None or best.rms > max(2.5, 1.5 * noise)
+                or best.mask.sum() < 0.9 * len(times))
+    if launch_side and not weak_fit:
+        _, contacts = _trajectory(best.state, times[:0], end, params, coarse_dt,
+                                  stop_at_second_contact=True)
+        weak_fit = (len(contacts) == 2 and contacts[-1][0] < end - terminal
+                    or bool(contacts) and (contacts[0][0] - best.state[0] < 0.12
+                                           or contacts[0][1][1] * launch_side >= 0))
+    if launch_side and weak_fit:
+        # When observations end before a bounce, trial states that hit the
+        # ground too early can hide the free-flight solution from the solver.
+        # Fit through that discontinuity to get a seed, then score normally.
+        ballistic = np.clip(_ballistic_seed(hit, times, pixels, cam), lower, upper)
+        fitted = solve(ballistic, coarse_mask, coarse_dt, 20, 1e-6,
+                       coarse=True, airborne=True)
+        candidate = refine(fitted.x)
+        if candidate.cost < best.cost:
+            best = candidate
     if bounce_before is None and (best.state is None or best.rms > max(2.5, 1.5 * noise)
                                   or best.mask.sum() < 0.85 * len(times)):
         # A kink seed can be misleading when the bounce falls just outside
@@ -531,8 +586,10 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
                 alternatives.extend(scored_start(start, coarse_dt) for start in _bounce_seeds(
                     hit, seed_times[0], seed_times[i], origin, rays[0], rays[i], (1.6, 2.2), params,
                 ))
-        for _, start in sorted(alternatives, key=lambda item: item[0])[:3]:
-            fitted = solve(start, coarse_mask, coarse_dt, 45, 1e-7, coarse=True)
+        alternative_count = 1 if launch_side else 3
+        for _, start in sorted(alternatives, key=lambda item: item[0])[:alternative_count]:
+            fitted = solve(start, coarse_mask, coarse_dt, 24 if launch_side else 45,
+                           1e-6 if launch_side else 1e-7, coarse=True)
             candidate = refine(fitted.x)
             if candidate.cost < best.cost:
                 best = candidate
@@ -595,7 +652,8 @@ def _fit_shot(times, pixels, conf, hit, cam, params, previous, terminal, *,
 
 
 def _fit_window(times, uv, conf, indices, hit, cam, params, previous, terminal, *,
-                bounce_before=None, initial=None, link=None, single_shot=True, launch_prior=False):
+                bounce_before=None, initial=None, link=None, single_shot=True, launch_prior=False,
+                contact_seeds=()):
     """Fit the observed frames in a window using the rally's shot solver."""
     if len(indices) < 6:
         return _Solution(None, np.ones(len(indices), dtype=bool))
@@ -604,7 +662,7 @@ def _fit_window(times, uv, conf, indices, hit, cam, params, previous, terminal, 
         return _fit_shot(
             times[indices], uv[indices], conf[indices], hit, cam, params, previous, terminal,
             bounce_before=bounce_before, initial=initial, link=link,
-            single_shot=single_shot, launch_side=side,
+            single_shot=single_shot, launch_side=side, contact_seeds=contact_seeds,
         )
 
     return min((fit(-1), fit(1)), key=lambda solution: solution.cost) if launch_prior else fit()
@@ -763,8 +821,9 @@ class _SegmentFit:
 def fit_segment(uv, conf, cam, fps, t_start, t_end, params=None):
     """Fit one shot to detections in [t_start, t_end), with times in seconds.
 
-    Return the launch position, reprojection cost, path at detection times,
-    and contacts before t_end, or None if the window cannot be fitted.
+    The launch time can move by 30 ms. Launch position has |y| >= 6 m
+    and 0.3 <= z <= 3 m. Return the launch position, reprojection cost, path
+    at detection times, and contacts before t_end, or None if the fit fails.
     """
     if not np.isfinite(fps) or fps <= 0:
         raise ValueError("fps must be positive and finite")
@@ -788,8 +847,10 @@ def fit_segment(uv, conf, cam, fps, t_start, t_end, params=None):
 def segment_ok(xyz, contacts, *, final=False) -> bool:
     """Check net crossings and ground contacts that precede the shot's end."""
     xyz = np.asarray(xyz)
+    if len(xyz) < 2:
+        return False
     y = xyz[:, 1]
-    if len(y) < 2 or not np.isfinite(y).all() or y[0] == 0:
+    if not np.isfinite(y).all() or y[0] == 0:
         return False
     hitter_side = np.sign(y[0])
     if len(contacts) > 1 or (len(contacts) and np.sign(contacts[0][1]) != -hitter_side):
@@ -805,6 +866,7 @@ def track_turns(uv, fps, onsets):
     if len(uv) < 7:
         return np.empty(0)
     rows = np.asarray(uv, dtype=float)[:, 1]
+    rows = np.where(np.isfinite(rows), rows, np.nan)
     padded = np.pad(rows, 1, mode="edge")
     left = np.where(np.isfinite(padded[:-2]), padded[:-2], rows)
     right = np.where(np.isfinite(padded[2:]), padded[2:], rows)
@@ -823,7 +885,7 @@ def track_turns(uv, fps, onsets):
         if np.all(direction[resume:resume + 3] == -direction[start]):
             turns.append(((stop + resume) // 2) / fps)
     onsets = np.asarray(onsets)
-    return np.array([t for t in turns if np.all(np.abs(t - onsets) > 0.15)], dtype=float)
+    return np.array([t for t in turns if np.all(np.abs(t - onsets) > 0.15 + 1e-12)], dtype=float)
 
 
 def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
@@ -885,7 +947,7 @@ def label_onsets(uv, conf, cam: Camera, fps, onsets, params=None, *,
         # Several boundaries in a detection gap can share this exact fit.
         indices = detections[offsets[i]:stop]
         return _fit_window(times, uv, conf, indices, float(candidates[i]), cam, params, None,
-                           terminal, launch_prior=True)
+                           terminal, launch_prior=True, contact_seeds=onsets)
 
     def segment(i, j):
         final = j == count

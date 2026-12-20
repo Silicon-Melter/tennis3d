@@ -312,7 +312,10 @@ def _print_summary(results, projections, hit_source, turns):
     hits = results["hit_times"]
     print(f"Calibration error {results['calibration_error_px']:.2f} px")
     print(f"Detection rate {seen.mean():.1%} ({seen.sum()}/{len(seen)})")
-    print("Hits (s) " + (", ".join(f"{time:.3f} ({hit_source})" for time in hits) or "none"))
+    hit_labels = ", ".join(
+        f"{time:.3f} ({source})" for time, source in zip(hits, results["hit_sources"])
+    )
+    print(f"Hits (s) [{hit_source}] " + (hit_labels or "none"))
     hit_set = set(hits)
     candidates = [(time, "onset") for time in results["onsets"]]
     candidates.extend((time, "turn") for time in turns)
@@ -418,9 +421,11 @@ def main():
             if not (np.array_equal(retry_uv, uv, equal_nan=True)
                     and np.array_equal(retry_conf, conf)):
                 retry_hits = physics_fit.label_onsets(retry_uv, retry_conf, camera, fps, onsets)
-                if (len(retry_hits) and len(retry_hits) >= len(hit_times)
-                        and (not len(hit_times) or retry_hits[-1] == hit_times[-1])
-                        and not np.array_equal(retry_hits, hit_times)):
+                more_hits = len(retry_hits) > len(hit_times)
+                same_finish = (len(retry_hits) == len(hit_times) > 0
+                               and retry_hits[-1] == hit_times[-1]
+                               and not np.array_equal(retry_hits, hit_times))
+                if more_hits or same_finish:
                     uv, conf, hit_times = retry_uv, retry_conf, retry_hits
     del samples, background
     turns = (physics_fit.track_turns(uv, fps, onsets)
