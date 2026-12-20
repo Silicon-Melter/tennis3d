@@ -61,3 +61,10 @@
   check, and a wrong chain of valid segments wins. Missing onsets (5.713 and 26.311 have none) break the chain too.
 - Third attempt at automatic hits. Stopped to ask the owner. Next idea: a physical launch prior (hitter |y| >= 6 m,
   height 0.3–3 m) with seeds there, and allowing a hit without an onset at a cost.
+
+## 2026-12-20: owner chose option 1: tennis-astra-onsets2 sent
+- swe-verify of the onsets coder commit (+ hidden tests) on the 3070: 280 passed. Mutants: no net-crossing check caught
+  (2 failed), no hit penalty caught (1 failed), no bounce-side check NOT caught. tennis-astra-onsets aborted; its code is
+  branch base/tennis-onsets, the base of tennis-astra-onsets2.
+- tennis-astra-onsets2: launch prior (|y| >= 6 m, z 0.3–3 m, bounded, seeds at both ends), silent hits at image-track
+  turns (3x penalty), public segment_ok with direct tests, high-camera simulated tests. Clip rerun to astra-v6.

@@ -73,7 +73,7 @@
   },
   {
    "what": "P5c' hits: physics labels audio onsets (hit vs bounce)",
-   "plan": "tennis-astra-onsets",
+   "plan": "tennis-astra-onsets2",
    "status": "running",
    "note": "hits2 track rule aborted (near low point = bounce); resent as physics-labelled onsets"
   },
