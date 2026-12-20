@@ -64,6 +64,7 @@ def _write_frames(capture, writer, fps, args, ctx):
         if not capture.grab():
             return 0
     index, written = begin, 0
+    title_frames = math.ceil(3 * fps) if args.title else 0
     while end is None or index < end:
         ok, source = capture.read()
         if not ok:
@@ -75,7 +76,7 @@ def _write_frames(capture, writer, fps, args, ctx):
         if args.slowmo and args.slowmo[0] <= t < args.slowmo[1]:
             _zoom_inset(frame, src_rgb, index, ctx)
             repeats = args.slowmo[2]
-        titled = min(repeats, max(0, math.ceil(3 * fps) - written)) if args.title else 0
+        titled = min(repeats, max(0, title_frames - written))
         if titled:
             banner_frame = frame.copy() if titled < repeats else frame
             _title_banner(banner_frame, args.title, ctx)

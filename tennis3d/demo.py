@@ -246,6 +246,9 @@ class _Context:
     stats: list
     shot_calls: list
     clip_title: np.ndarray
+    views: list[Camera]
+    view_courts: np.ndarray
+    bounce_counts: np.ndarray
 
 
 def _overhead_view(width, height, scale, positions):
@@ -302,8 +305,10 @@ def make_context(results, method="H", size=(1920, 1080), trail_s=0.6):
             shot_calls[index] = event
 
     image_width, image_height = results["img_size"]
-    cam = calib.calibrate(results["court_kp_uv"], image_width, image_height,
-                          results.get("net_kp_uv"))
+    net = results.get("net_kp_uv")
+    if net is not None:
+        net = np.asarray(net, dtype=float)
+    cam = calib.calibrate(results["court_kp_uv"], image_width, image_height, net)
     panel_scale = np.diag([left / image_width, top / image_height, 1])
     clip_cam = Camera(panel_scale @ cam.K, cam.R, cam.t, left, top)
     heights = np.where(valid, xyz[:, 2], 0)
@@ -316,12 +321,21 @@ def make_context(results, method="H", size=(1920, 1080), trail_s=0.6):
     method_text = f"Method {method}" if runtime is None else f"Method {method}   /   {runtime:.2f} s"
     _label(info, method_text, round(34 * scale), round(373 * scale), 0.70, scale,
            _MUTED, max_width=max(1, width - left - round(68 * scale)))
-    header = np.empty((max(1, round(49 * scale)), left, 3), dtype=np.uint8)
-    _title(header, "Source clip + our 3D, reprojected", scale)
+    header = np.full((max(1, round(34 * scale)), max(1, round(410 * scale)), 3),
+                     _NAVY, dtype=np.uint8)
+    _label(header, "Source clip + our 3D, reprojected", round(12 * scale),
+           round(24 * scale), 0.69, scale, max_width=max(1, header.shape[1] - round(24 * scale)))
+    frame_numbers = np.arange(len(xyz))
+    views = [view_camera(i / fps, width - left, top) for i in frame_numbers]
+    view_courts = np.array([
+        _project(view, _COURT_LINES.reshape(-1, 3)).reshape(-1, 2, 2) for view in views
+    ])
+    bounce_counts = np.searchsorted(bounce_frames, frame_numbers, side="right")
     return _Context(size, (left, top), scale, fps, round(trail_s * fps), xyz, ground,
                     colors, _project(clip_cam, xyz), _project(clip_cam, bounce_xyz),
                     bounce_xyz, bounces, bounce_frames, overhead, overhead_bounces,
-                    info, shot_index, starts, stats, shot_calls, header)
+                    info, shot_index, starts, stats, shot_calls, header, views, view_courts,
+                    bounce_counts)
 
 
 def _colored_path(img, points, colors, thickness):
@@ -362,8 +376,7 @@ def compose_frame(src_rgb, frame_index, ctx) -> np.ndarray:
     spatial = frame[:top, left:]
     overhead = frame[top:, :left]
     info = frame[top:, left:]
-    interpolation = cv2.INTER_AREA if src_rgb.shape[1] >= left else cv2.INTER_LINEAR
-    cv2.resize(src_rgb, (left, top), dst=source, interpolation=interpolation)
+    source[:] = cv2.resize(src_rgb, (left, top), interpolation=cv2.INTER_LINEAR)
     spatial[:] = _NAVY
     overhead[:] = ctx.overhead
     info[:] = ctx.info
@@ -372,21 +385,28 @@ def compose_frame(src_rgb, frame_index, ctx) -> np.ndarray:
     start = max(0, frame_index - ctx.trail)
     available = 0 <= frame_index < len(ctx.xyz)
     index = int(ctx.shot_index[end - 1]) if end > 0 else -1
-    n_bounces = np.searchsorted(ctx.bounce_frames, frame_index, side="right")
+    n_bounces = ctx.bounce_counts[frame_index] if available else (len(ctx.bounces) if end else 0)
     calls = [bounce.is_in for bounce in ctx.bounces[:n_bounces]]
     trail_width = max(1, round(3 * scale))
     ring_width = max(1, round(2 * scale))
     ring_radius = max(2, round(10 * scale))
     ball_radius = max(2, round(7 * scale))
 
+    caption = ctx.clip_title
+    pad = round(12 * scale)
+    caption_bottom = top - pad
+    region = source[caption_bottom - caption.shape[0]:caption_bottom, pad:pad + caption.shape[1]]
+    cv2.addWeighted(region, 0.22, caption, 0.78, 0, dst=region)
     _colored_path(source, ctx.clip_path[start:end], ctx.colors[start:end], trail_width)
     _rings(source, ctx.clip_bounces[:n_bounces], calls, ring_radius, ring_width)
     if available:
         _circle(source, ctx.clip_path[frame_index], ball_radius, _BALL, cv2.FILLED)
-    source[:len(ctx.clip_title)] = ctx.clip_title
-
-    cam = view_camera(frame_index / ctx.fps, width - left, top)
-    draw_court(spatial, cam)
+    if available:
+        cam = ctx.views[frame_index]
+        _segments(spatial, ctx.view_courts[frame_index], _WHITE)
+    else:
+        cam = view_camera(frame_index / ctx.fps, width - left, top)
+        draw_court(spatial, cam)
     shot_start = int(ctx.starts[index]) if index >= 0 else start
     path = ctx.xyz[shot_start:end]
     projected = _project(cam, path)
@@ -442,11 +462,11 @@ def _zoom_inset(frame, src_rgb, frame_index, ctx):
 
 
 def _title_banner(frame, title, ctx):
-    """Overlay an opening title below the source panel header."""
+    """Overlay an opening title near the top of the source panel."""
     left, top = ctx.split
     scale = ctx.scale
     pad = max(1, round(18 * scale))
-    y = len(ctx.clip_title) + pad
+    y = pad
     band = frame[y:min(top, y + round(63 * scale)), pad:max(pad, left - pad)]
     if not band.size:
         return
