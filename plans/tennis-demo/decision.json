@@ -1,6 +1,6 @@
 {
  "step": "review",
- "verdict": "redo",
- "note": "Bounce position, ring and call/margin must come from the physics fit's exact bounce, results[m]['shots'][i]['bounce_xyz'], when it is present (shot_stats' frame-sampled bounce is off by several cm at 24 fps: the Astra close call shows 0.3 cm instead of 6.6 cm). Fall back to shot_stats only when a shot has no bounce_xyz. Keep the 'unobserved' rule and all tests passing.",
- "at": "2026-12-25T13:41:29+0700"
+ "verdict": "accept",
+ "note": "",
+ "at": "2026-12-25T14:23:22+0700"
 }
