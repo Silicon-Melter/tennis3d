@@ -88,3 +88,10 @@
 - Close call unchanged: shot at 23.99 s lands x = 4.084 (B) / 4.049 (H) against the singles line 4.115 → in by 3.1 / 6.6 cm.
 - Limit: hit times are hand-picked (checked). Far hits are judged to ±2 frames; fit_rally holds the launch to ±30 ms.
 - tennis-astra-onsets2 aborted; its code kept on branch wip/onsets2 (and base/tennis-onsets). Artifact updated to v7.
+
+## 2026-12-25: the 26.311 "hit" is after the point; close-call margin is only good to a few cm
+- Demo frames at 27.6 s show the point is over (crowd clapping, far player picking the ball up): 26.311 is not a rally shot.
+- astra-v8: --frames 0:630 (to 26.27 s), the 16 frame-checked hits without 26.311. H shot rms 1.8–4.0 px. Close call (shot at
+  23.97 s): x = 4.101 (B) / 4.102 (H) → in by 1.4 / 1.3 cm. Earlier runs on the same clip: 3.1 / 6.6 cm (v7), 8.4 cm (v5).
+- So: IN in every run, but the margin moves 1–7 cm with small changes in the window. At the far sideline 1 px ≈ 1–2 cm and that
+  shot's rms is ~4 px. The post must say "in by a few cm", not a precise number. v8 is the run of record for the demo.
