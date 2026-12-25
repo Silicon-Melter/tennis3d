@@ -95,3 +95,9 @@
   23.97 s): x = 4.101 (B) / 4.102 (H) → in by 1.4 / 1.3 cm. Earlier runs on the same clip: 3.1 / 6.6 cm (v7), 8.4 cm (v5).
 - So: IN in every run, but the margin moves 1–7 cm with small changes in the window. At the far sideline 1 px ≈ 1–2 cm and that
   shot's rms is ~4 px. The post must say "in by a few cm", not a precise number. v8 is the run of record for the demo.
+
+## 2026-12-25: demo video merged (#11)
+- tennis3d/demo.py + scripts/demo_video.py; swe-verify PASS @ 12e4913 (281 passed; speed/colour/margin mutants caught).
+- Renders on the 3070 at ~/tennis3d-results/demo-v3/ (demo.mp4 with 1/4-speed zoom on the close call, demo-audio.mp4 with
+  sound), from astra-v8, frames 0:630. Not in the repo (OpenAI's frames).
+- Gap: no test that the fitted bounce is preferred over the frame-sampled one (checked by eye).

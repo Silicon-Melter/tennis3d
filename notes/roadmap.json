@@ -78,10 +78,10 @@
    "note": "astra-v7; automatic labeller kept on wip/onsets2 for a real broadcast clip"
   },
   {
-   "what": "P5b demo video: OpenAI clip side by side with our 3D",
+   "what": "P5b demo video (#11): OpenAI clip side by side with our 3D",
    "plan": "tennis-demo",
-   "status": "running",
-   "note": "astra-v7 H; output ~/tennis3d-results/demo-v1 on the 3070"
+   "status": "done",
+   "note": "demo-v3 on the 3070 (astra-v8, frames 0:630); close call IN by 1.3 cm in this run"
   },
   [
    "later",
