@@ -18,6 +18,7 @@ _IN = (60, 220, 90)
 _OUT = (240, 70, 70)
 _SHADOW = (44, 61, 79)
 _MISSING = -(1 << 30)
+_METHOD_NAMES = {"B": "Physics baseline", "C": "Learned lifting", "H": "Hybrid"}
 
 _D, _L, _S, _Y = (court.DOUBLES_HALF_WIDTH, court.HALF_LENGTH,
                    court.SINGLES_HALF_WIDTH, court.SERVICE_LINE_Y)
@@ -191,36 +192,25 @@ class _Bounce:
     xyz: np.ndarray
     is_in: bool
     margin: float
+    observed: bool
 
 
-def _bounce_events(report, xyz, stats, starts, contacts):
-    valid = np.flatnonzero(np.isfinite(xyz).all(axis=1))
-    if not valid.size:
-        return []
-    events = []
-    for bounce in report.get("bounces", []):
-        position = np.asarray(bounce["xyz"], dtype=float)
-        if position.shape == (3,) and np.isfinite(position).all():
-            frame = valid[np.argmin(np.sum((xyz[valid] - position) ** 2, axis=1))]
-            _, is_in, margin = _bounce_fields(position)
-            events.append(_Bounce(int(frame), position, bounce.get("is_in", is_in), margin))
-    if not events:
-        for i, (stat, frame) in enumerate(zip(stats, contacts)):
-            if frame is not None:
-                events.append(_Bounce(frame, np.asarray(stat["bounce_xyz"]),
-                                      stat["is_in"], stat["margin_m"]))
-                continue
-            shots = report.get("shots", [])
-            if i >= len(shots) or shots[i].get("bounce_xyz") is None:
-                continue
-            position = np.asarray(shots[i]["bounce_xyz"], dtype=float)
-            stop = starts[i + 1] if i + 1 < len(starts) else len(xyz)
-            candidates = valid[(starts[i] <= valid) & (valid < stop)]
-            if position.shape == (3,) and np.isfinite(position).all() and candidates.size:
-                frame = candidates[np.argmin(np.sum((xyz[candidates] - position) ** 2, axis=1))]
-                _, is_in, margin = _bounce_fields(position)
-                events.append(_Bounce(int(frame), position, is_in, margin))
-    return sorted(events, key=lambda event: event.frame)
+def _shot_bounces(uv, stats, contacts, fps):
+    """Attach observation coverage to the first reconstructed bounce of each shot."""
+    detections = np.asarray([p if p is not None else (None, None) for p in uv],
+                            dtype=float).reshape(-1, 2)
+    detected = np.flatnonzero(np.isfinite(detections).all(axis=1))
+    calls = []
+    window = 0.25 * fps
+    for stat, frame in zip(stats, contacts):
+        if frame is None:
+            calls.append(None)
+            continue
+        first = np.searchsorted(detected, frame - window)
+        observed = bool(first < len(detected) and detected[first] <= frame + window)
+        calls.append(_Bounce(frame, np.asarray(stat["bounce_xyz"]),
+                             stat["is_in"], stat["margin_m"], observed))
+    return calls
 
 
 @dataclass
@@ -244,7 +234,9 @@ class _Context:
     shot_index: np.ndarray
     starts: np.ndarray
     stats: list
-    shot_calls: list
+    shot_calls: list[_Bounce | None]
+    first_bounces: list[_Bounce]
+    first_bounce_frames: np.ndarray
     clip_title: np.ndarray
     views: list[Camera]
     view_courts: np.ndarray
@@ -295,15 +287,13 @@ def make_context(results, method="H", size=(1920, 1080), trail_s=0.6):
         raise ValueError("hit times must be sorted")
     stats, starts, contacts = _shot_data(xyz, fps, hits)
     shot_index = np.searchsorted(starts, np.arange(len(xyz)), side="right") - 1
-    bounces = _bounce_events(report, xyz, stats, starts, contacts)
+    uv = results.get("uv")
+    shot_calls = _shot_bounces(uv if uv is not None else (), stats, contacts, fps)
+    first_bounces = [event for event in shot_calls if event is not None]
+    first_bounce_frames = np.array([event.frame for event in first_bounces], dtype=int)
+    bounces = [event for event in first_bounces if event.observed]
     bounce_frames = np.array([event.frame for event in bounces], dtype=int)
     bounce_xyz = np.array([event.xyz for event in bounces]).reshape(-1, 3)
-    shot_calls = [None] * len(stats)
-    for event in bounces:
-        index = shot_index[event.frame]
-        if index >= 0 and shot_calls[index] is None:
-            shot_calls[index] = event
-
     image_width, image_height = results["img_size"]
     net = results.get("net_kp_uv")
     if net is not None:
@@ -318,7 +308,9 @@ def make_context(results, method="H", size=(1920, 1080), trail_s=0.6):
 
     info = np.full((height - top, width - left, 3), _NAVY, dtype=np.uint8)
     runtime = report.get("seconds")
-    method_text = f"Method {method}" if runtime is None else f"Method {method}   /   {runtime:.2f} s"
+    method_text = f"{_METHOD_NAMES.get(method, 'Method')} ({method})"
+    if runtime is not None:
+        method_text += f": {runtime:.0f} s on CPU for {len(xyz) / fps:.0f} s of video"
     _label(info, method_text, round(34 * scale), round(373 * scale), 0.70, scale,
            _MUTED, max_width=max(1, width - left - round(68 * scale)))
     header = np.full((max(1, round(34 * scale)), max(1, round(410 * scale)), 3),
@@ -334,8 +326,8 @@ def make_context(results, method="H", size=(1920, 1080), trail_s=0.6):
     return _Context(size, (left, top), scale, fps, round(trail_s * fps), xyz, ground,
                     colors, _project(clip_cam, xyz), _project(clip_cam, bounce_xyz),
                     bounce_xyz, bounces, bounce_frames, overhead, overhead_bounces,
-                    info, shot_index, starts, stats, shot_calls, header, views, view_courts,
-                    bounce_counts)
+                    info, shot_index, starts, stats, shot_calls, first_bounces,
+                    first_bounce_frames, header, views, view_courts, bounce_counts)
 
 
 def _colored_path(img, points, colors, thickness):
@@ -359,7 +351,11 @@ def _shot_panel(img, index, ctx, frame):
     label("Net clearance   " + ("--" if clearance is None else f"{clearance * 100:.0f} cm"),
           196, 0.85)
     bounce = ctx.shot_calls[index] if index >= 0 else None
-    if bounce is None or bounce.frame > frame:
+    is_last_shot = index >= 0 and index == len(ctx.stats) - 1
+    last_shot_without_bounce = is_last_shot and bounce is None
+    if last_shot_without_bounce or (bounce is not None and not bounce.observed):
+        label("no call (ball left view)", 264, 0.90, _MUTED)
+    elif bounce is None or bounce.frame > frame:
         label("Call   --", 264, 0.90, _MUTED)
     else:
         label(f"{'IN' if bounce.is_in else 'OUT'}   /   Margin {bounce.margin * 100:+.1f} cm",
@@ -423,11 +419,14 @@ def compose_frame(src_rgb, frame_index, ctx) -> np.ndarray:
 
 
 def _zoom_inset(frame, src_rgb, frame_index, ctx):
-    """Overlay a 3x source crop and the call for the closest visible bounce."""
-    if not ctx.bounces:
+    """Overlay a 3x crop and call if the closest first bounce was observed."""
+    if not ctx.first_bounces:
         return
-    nearest = int(np.argmin(np.abs(ctx.bounce_frames - frame_index)))
-    point = ctx.clip_bounces[nearest]
+    nearest = int(np.argmin(np.abs(ctx.first_bounce_frames - frame_index)))
+    bounce = ctx.first_bounces[nearest]
+    if not bounce.observed:
+        return
+    point = ctx.clip_bounces[np.searchsorted(ctx.bounce_frames, bounce.frame)]
     left, top = ctx.split
     if not (0 <= point[0] < left and 0 <= point[1] < top):
         return
@@ -444,9 +443,9 @@ def _zoom_inset(frame, src_rgb, frame_index, ctx):
 
     pad = max(1, round(16 * scale))
     x, y = max(0, left - inset_width - pad), max(0, top - inset_height - pad)
-    inset = frame[y:y + inset_height, x:x + inset_width]
+    source = frame[:top, :left]
+    inset = source[y:y + inset_height, x:x + inset_width]
     cv2.resize(crop, (inset_width, inset_height), dst=inset, interpolation=cv2.INTER_LINEAR)
-    bounce = ctx.bounces[nearest]
     color = _IN if bounce.is_in else _OUT
     marker = (round((center_x - crop_x) * inset_width / crop_width),
               round((center_y - crop_y) * inset_height / crop_height))
@@ -467,7 +466,8 @@ def _title_banner(frame, title, ctx):
     scale = ctx.scale
     pad = max(1, round(18 * scale))
     y = pad
-    band = frame[y:min(top, y + round(63 * scale)), pad:max(pad, left - pad)]
+    source = frame[:top, :left]
+    band = source[y:y + round(63 * scale), pad:max(pad, left - pad)]
     if not band.size:
         return
     band[:] = _NAVY
