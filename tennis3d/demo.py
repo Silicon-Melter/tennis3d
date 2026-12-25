@@ -195,6 +195,29 @@ class _Bounce:
     observed: bool
 
 
+def _prefer_fit_bounces(xyz, starts, stats, contacts, shots, hit_indices):
+    """Use fitted contact positions while retaining frame-based observation checks."""
+    stops = np.r_[starts[1:], len(xyz)]
+    for i, shot_index in enumerate(hit_indices):
+        if shot_index >= len(shots):
+            break
+        position = np.asarray(shots[shot_index].get("bounce_xyz"), dtype=float)
+        if position.shape != (3,) or not np.isfinite(position).all():
+            continue
+
+        side, is_in, margin = _bounce_fields(position)
+        stats[i].update(bounce_xyz=position.tolist(), receiving_side=side,
+                        is_in=is_in, margin_m=margin)
+        if contacts[i] is None:
+            # The report gives the position, but a contact can fall between
+            # samples or follow the last sample without a visible turn upward.
+            path = xyz[starts[i]:stops[i]]
+            indices = np.flatnonzero(np.isfinite(path).all(axis=1))
+            if indices.size:
+                distances = np.linalg.norm(path[indices] - position, axis=1)
+                contacts[i] = int(starts[i] + indices[np.argmin(distances)])
+
+
 def _shot_bounces(uv, stats, contacts, fps):
     """Attach observation coverage to the first reconstructed bounce of each shot."""
     detections = np.asarray([p if p is not None else (None, None) for p in uv],
@@ -286,6 +309,8 @@ def make_context(results, method="H", size=(1920, 1080), trail_s=0.6):
     if np.any(np.diff(hits) < 0):
         raise ValueError("hit times must be sorted")
     stats, starts, contacts = _shot_data(xyz, fps, hits)
+    _prefer_fit_bounces(xyz, starts, stats, contacts, report.get("shots") or [],
+                        np.flatnonzero(finite_hits))
     shot_index = np.searchsorted(starts, np.arange(len(xyz)), side="right") - 1
     uv = results.get("uv")
     shot_calls = _shot_bounces(uv if uv is not None else (), stats, contacts, fps)
@@ -352,8 +377,8 @@ def _shot_panel(img, index, ctx, frame):
           196, 0.85)
     bounce = ctx.shot_calls[index] if index >= 0 else None
     is_last_shot = index >= 0 and index == len(ctx.stats) - 1
-    last_shot_without_bounce = is_last_shot and bounce is None
-    if last_shot_without_bounce or (bounce is not None and not bounce.observed):
+    missing_bounce_frame = bounce is None and (is_last_shot or stat.get("bounce_xyz") is not None)
+    if missing_bounce_frame or (bounce is not None and not bounce.observed):
         label("no call (ball left view)", 264, 0.90, _MUTED)
     elif bounce is None or bounce.frame > frame:
         label("Call   --", 264, 0.90, _MUTED)
