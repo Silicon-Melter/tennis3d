@@ -26,11 +26,11 @@ What I couldn't do:
 • I picked the hit times by hand and checked them frame by frame. My four attempts to find them automatically failed.
 • The neural net didn't transfer to the real clip.
 
-This isn't a claim that general models are useless. They're great for open-ended questions. But when the problem has known physics and a known geometry, a few hundred lines of classical CV beat them on accuracy, cost, speed and explainability. And you can measure it.
+This isn't a claim that general models are useless. They're great for open-ended questions. But when the problem has known physics and a known geometry, about 2,000 lines of classical CV and physics beat them on accuracy, cost, speed and explainability. And you can measure it.
 
 Use the right tool for the job.
 
-Code, benchmark and method: [GitHub link]
+Code, benchmark and method: https://github.com/Silicon-Melter/tennis3d
 Full write-up: [site link]
 
 #ComputerVision #MachineLearning #SportsAnalytics #OpenSource

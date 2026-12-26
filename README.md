@@ -70,4 +70,4 @@ python scripts/demo_video.py --video clip.mp4 --results results/clip/results.jso
 
 ## License
 
-[to choose: MIT / Apache-2.0]
+MIT, see [LICENSE](LICENSE). The OpenAI demo clip is not included and is not covered by this license.

@@ -121,4 +121,4 @@ General multimodal models are impressive at open-ended questions. But this task 
 physics**, and using them gives centimetre accuracy, a runtime of seconds on a CPU, zero cost, and a method where every
 number can be checked. Use the right tool for the job, and measure it.
 
-Code, simulator and benchmark: [GitHub link]
+Code, simulator and benchmark: https://github.com/Silicon-Melter/tennis3d
