@@ -1,7 +1,7 @@
 # linkedin-slop
 
-What this repository is: <one line>.
-Test command: `<command, e.g. python3 -m pytest -q>`.
+What this repository is: tennis3d, 3D tennis ball paths from one camera (classical CV + physics vs depth nets vs learned lifting), with a synthetic benchmark; public name github.com/Silicon-Melter/tennis3d.
+Test command: `python3 -m pytest -q` (container in board-plan.json).
 
 ## How work is done here
 - The owner talks to one lead session. The lead does not edit code: it writes a plan under `plans/<plan>/`, sends it to a
@@ -12,4 +12,5 @@ Test command: `<command, e.g. python3 -m pytest -q>`.
   the board's Projects tab shows).
 
 ## Rules of this project
-- <anything every agent must know: data that must not leave the machine, files that must not change, naming>
+- OpenAI's Astra clip, and any frame or video made from it, is never committed (it stays on the 3070 in ~/tennis3d-data/astra/).
+- posts/ holds the published write-ups; numbers in them must match notes/decisions/.
