@@ -15,6 +15,22 @@ Full 26 s video: [docs/media/demo.mp4](docs/media/demo.mp4). OpenAI's footage it
 *The closest call of the rally (shot 16, bounce at about 24.8 s): IN. This run says 1.3 cm; across runs it is 1–8 cm, so
 "in by a few cm" is the honest reading (1 px is 1–2 cm at the far sideline).*
 
+### Astra's 3D output next to ours
+
+[![Astra's published 3D ball path and ours, drawn with the same camera, with a side view of the current shot](docs/media/astra-vs-ours-3d.gif)](docs/media/astra-vs-ours-3d.mp4)
+
+*Left: GPT-6.3 Astra's path, recomputed from the data and formula on OpenAI's launch page. Right: ours. Bottom: the
+current shot from the side, both paths. Full 29 s video: [docs/media/astra-vs-ours-3d.mp4](docs/media/astra-vs-ours-3d.mp4).*
+
+| On OpenAI's clip (no ground truth) | Ours (H) | Astra, as published |
+|---|---|---|
+| First bounces | all 16 in | 15 in, 1 out; median 36 cm from ours |
+| Closest call (shot 16) | IN by 1.3 cm (1–8 cm across runs) | OUT by 9.6 cm |
+| Path joins up from shot to shot | **no**: jumps of 7.6 m median, 15 m worst | yes, by construction |
+| Shots passing below the top of the net | 1 of 16 | 5 of 16 |
+
+Neither 3D path is right everywhere. See [Limits](#limits) for ours.
+
 ## Results (30 held-out simulated rallies, realistic tracker noise)
 
 | Method | Median 3D error | Worst rally | In/out calls | Close calls (≤25 cm) | Time per rally |
@@ -74,6 +90,10 @@ python scripts/demo_video.py --video clip.mp4 --results results/clip/results.jso
 
 ## Limits
 
+- **On this clip our shot starts are wrong.** Only the bounces are well pinned down. At 14 of 16 hits our path starts away
+  from the player: seven of the eight far-side shots start 2–6 m from the net, and most near-side shots 7–10 m behind the baseline. The path
+  jumps by a median of 7.6 m (up to 15 m) from one shot to the next, so speeds and net clearances on this clip can't be
+  trusted. The low pixel error hid this: along the line of sight, one camera barely sees depth.
 - The accuracy figures come from simulation. No public real tennis dataset has 3D ball truth.
 - Automatic hit detection is not solved for real clips: hits are given by hand (`--hits`).
 - C was trained at 50 fps with one camera family and does not transfer to other frame rates; B and H work at any fps.

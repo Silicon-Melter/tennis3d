@@ -92,8 +92,8 @@ I ran the same pipeline on the demo clip (24 fps, 1920×1080) on a CPU, at no co
 | The close call (shot at 23.97 s, bounce at about 24.8 s) | **IN by a few cm** on the right singles sideline |
 | Runtime | 46 s for 26 s of video, CPU only |
 
-That a real ball flight (gravity, drag, spin and bounce) fits each shot of a *generated* video to within a few pixels is
-interesting in its own right: the video model has learned fairly physical ball motion.
+A real ball flight (gravity, drag, spin and bounce) fits each shot of this *generated* video to within a few pixels, but often
+only by starting the shot in the wrong place (see section 6), so this doesn't show that the video's ball motion is physical.
 
 ![Overhead bounce map, rotating 3D view and per-shot stats for the last 6 s of the rally](media/demo.gif)
 
@@ -108,8 +108,12 @@ footage itself is not shown here; watch it in their launch post.*
 I'd rather list the limits than have someone else find them:
 
 - **No ground truth on the clip.** It is AI-generated. On the clip I can only show that the reconstruction is
-  *consistent* (low reprojection error, physical bounces), not that it is *correct*. The cm-level accuracy figures come from
+  *consistent* with the image (low reprojection error, plausible bounces), not that it is *correct*. The cm-level accuracy figures come from
   simulation.
+- **On this clip our shot starts are wrong.** Only the bounces are well pinned down. At 14 of 16 hits our path starts away
+  from the player: seven of the eight far-side shots start 2–6 m from the net, and most near-side shots 7–10 m behind the baseline. The path
+  jumps by a median of 7.6 m (up to 15 m) from one shot to the next, so speeds and net clearances on this clip can't be
+  trusted. The low pixel error hid this: along the line of sight, one camera barely sees depth.
 - **The close-call margin isn't stable.** Different runs gave 1.3, 3.1, 6.6 and 8.4 cm, all IN. At the far sideline one
   pixel is 1–2 cm, so "in by a few cm" is the honest claim.
 - **The hit times were picked by hand.** I took them from the ball track and the hit sounds, then checked each one frame by frame.
@@ -119,8 +123,8 @@ I'd rather list the limits than have someone else find them:
   39–777 px. The physics fit works at any frame rate.
 - **The renders are simple.** Depth networks may do better on real footage than on my flat-shaded renders, but the few-pixel ball
   is the same problem in real video.
-- **I haven't compared against Astra's own numbers,** because none were published. Running the clip through Astra's API is
-  a possible next step.
+- **Astra published no accuracy figures.** I compared against the path its launch page shows ([video](media/astra-vs-ours-3d.mp4)):
+  first bounces agree to a median of 36 cm, and the closest call differs (Astra out by 9.6 cm, ours in by 1.3 cm).
 
 ## 7. The point
 

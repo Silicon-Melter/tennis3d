@@ -25,10 +25,11 @@ What Astra actually published: OpenAI's page doesn't hold a 3D path. It holds a 
 
 What I couldn't do:
 • The clip is AI-generated, so there's no ground truth for it.
+• On that clip only our bounces are solid. Most of our shots start metres away from the player, so the path jumps between shots.
 • I picked the hit times by hand and checked them frame by frame. My four attempts to find them automatically failed.
 • The neural net didn't transfer to the real clip.
 
-This isn't a claim that general models are useless. They're great for open-ended questions. But when the problem has known physics and a known geometry, about 2,000 lines of classical CV and physics beat them on accuracy, cost, speed and explainability. And you can measure it.
+This isn't a claim that general models are useless. They're great for open-ended questions. But when the problem has known physics and a known geometry, about 2,000 lines of classical CV and physics go a long way: cheap, fast, explainable. And you can measure it.
 
 Use the right tool for the job.
 

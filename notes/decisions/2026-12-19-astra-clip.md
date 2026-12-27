@@ -114,3 +114,15 @@
 - Evidence for IN (no ground truth): physics fit at 4 px rms, the frames show the ball on the line, crowd reaction starts at the bounce.
 - Owner asked to show OpenAI's clip side by side on the personal site: done (noppawit-earth.github.io PRs #19–#21,
   /projects/tennis3d/). OpenAI's frames are on the site only, still not in this repo.
+
+## 2026-12-27: 3D side-by-side video; our launch points on the clip are wrong
+- docs/media/astra-vs-ours-3d.mp4/.gif: Astra's published path vs astra-v8 H, same camera, plus a side view. No OpenAI frames.
+  Render script and inputs: 3070 ~/tennis3d-results/compare3d/.
+- Found while making it: H's first sample after a hit is at |y| = 2.3–6.3 m for the 7 far shots 1,3,5,7,9,13,15; 19–22 m for near
+  shots 4,6,8,10,12 (and far shot 11); 5.2 m for shot 16. Only shots 2 and 14 start near the baseline. Jumps at the 15 joins:
+  median 7.6 m, range 1.2–15.1 m. B is similar. So on this clip launch depth, speed and net clearance are not reliable; the bounces
+  (z = 0) are. Reprojection rms (1.8–4.0 px) does not reveal it. Cause not established.
+- Per-frame 3D distance Astra–ours: median 1.68 m (across 0.09, along 1.66, height 0.27).
+- Net: path below the net top on 5/16 Astra shots (5, 7, 9, 11, 13) and 1/16 of ours (11).
+- README, docs/index.md, site page and LinkedIn draft corrected. Next idea: tie consecutive shots together at the hit
+  (same position) and bound the launch to the hitter's area in fit_rally.
