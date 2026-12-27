@@ -22,6 +22,9 @@ Full 26 s video: [docs/media/demo.mp4](docs/media/demo.mp4). OpenAI's footage it
 *Left: GPT-6.3 Astra's path, recomputed from the data and formula on OpenAI's launch page. Right: ours. Bottom: the
 current shot from the side, both paths. Full 29 s video: [docs/media/astra-vs-ours-3d.mp4](docs/media/astra-vs-ours-3d.mp4).*
 
+**[Watch it with the tennis footage alongside →](https://noppawit-earth.github.io/projects/tennis3d/#astra-vs-ours)** (OpenAI's
+clip is shown on the write-up page; it is not part of this repo.)
+
 | On OpenAI's clip (no ground truth) | Ours (H) | Astra, as published |
 |---|---|---|
 | First bounces | all 16 in | 15 in, 1 out; median 36 cm from ours |

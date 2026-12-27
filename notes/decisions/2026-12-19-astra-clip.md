@@ -118,6 +118,8 @@
 ## 2026-12-27: 3D side-by-side video; our launch points on the clip are wrong
 - docs/media/astra-vs-ours-3d.mp4/.gif: Astra's published path vs astra-v8 H, same camera, plus a side view. No OpenAI frames.
   Render script and inputs: 3070 ~/tennis3d-results/compare3d/.
+- Version with OpenAI's footage (site only, not in this repo): footage-vs-3d.mp4, same folder on the 3070.
+- Player positions checked in the clip at all 16 hits: always on or just behind a baseline.
 - Found while making it: H's first sample after a hit is at |y| = 2.3–6.3 m for the 7 far shots 1,3,5,7,9,13,15; 19–22 m for near
   shots 4,6,8,10,12 (and far shot 11); 5.2 m for shot 16. Only shots 2 and 14 start near the baseline. Jumps at the 15 joins:
   median 7.6 m, range 1.2–15.1 m. B is similar. So on this clip launch depth, speed and net clearance are not reliable; the bounces
