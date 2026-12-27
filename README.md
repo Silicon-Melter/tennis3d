@@ -28,7 +28,7 @@ Full 26 s video: [docs/media/demo.mp4](docs/media/demo.mp4). OpenAI's footage it
 
 On OpenAI's demo clip (not included here) the pipeline took 46 s on a CPU for 26 s of video. It reconstructed 16 shots,
 each fitted to 1.8–4.0 px, and called the closest bounce (on the sideline) in by a few cm. The clip has no ground truth, and the hit times
-were picked by hand and checked frame by frame. See [the write-up](posts/blog.md) for details and limits.
+were picked by hand and checked frame by frame. See [the write-up](https://silicon-melter.github.io/tennis3d/) for details and limits.
 
 ## How it works
 

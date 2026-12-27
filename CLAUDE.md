@@ -13,4 +13,4 @@ Test command: `python3 -m pytest -q` (container in board-plan.json).
 
 ## Rules of this project
 - OpenAI's Astra clip, and any frame or video made from it, is never committed (it stays on the 3070 in ~/tennis3d-data/astra/).
-- posts/ holds the published write-ups; numbers in them must match notes/decisions/.
+- docs/index.md is the public write-up (GitHub Pages) and posts/linkedin.md the LinkedIn post; numbers in them must match notes/decisions/.
