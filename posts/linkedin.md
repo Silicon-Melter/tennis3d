@@ -19,7 +19,7 @@ On 30 simulated rallies where the true 3D path is known exactly:
 Then I ran it on OpenAI's own clip:
 • 26 s of video in 46 s on a CPU, at no cost
 • 16 shots, each fitted to within 1.8–4.0 px of the ball's position in the frame
-• The disputed close call: IN by a few cm
+• The closest call, right on the sideline: IN by a few cm
 
 What I couldn't do:
 • The clip is AI-generated, so there's no ground truth for it.

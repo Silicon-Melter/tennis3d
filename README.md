@@ -4,6 +4,17 @@ An open, measured rebuild of OpenAI's GPT-6.3 Astra tennis demo. It recovers the
 by calibrating from the court lines and fitting real ball physics (gravity, drag, spin, bounce), and it benchmarks
 that against zero-shot depth networks and a learned 2D→3D model on simulated rallies with exact 3D ground truth.
 
+![3D reconstruction of the rally in OpenAI's Astra tennis demo: overhead bounce map, rotating 3D view, per-shot speed, net clearance and in/out call](docs/media/demo.gif)
+
+*The last 6 s of the rally in OpenAI's GPT-6.3 Astra demo clip, reconstructed by the hybrid method (H). Left: every first
+bounce seen from above. Right: the 3D path with its shadow, and the current shot's speed, net clearance and call.
+Full 26 s video: [docs/media/demo.mp4](docs/media/demo.mp4). OpenAI's footage itself is not included.*
+
+<img src="docs/media/close-call.png" width="600" alt="The close call: shot 16 lands on the right singles sideline, IN by a margin of 1.3 cm">
+
+*The closest call of the rally (shot 16, bounce at about 24.8 s): IN. This run says 1.3 cm; across runs it is 1–8 cm, so
+"in by a few cm" is the honest reading (1 px is 1–2 cm at the far sideline).*
+
 ## Results (30 held-out simulated rallies, realistic tracker noise)
 
 | Method | Median 3D error | Worst rally | In/out calls | Close calls (≤25 cm) | Time per rally |
@@ -16,7 +27,7 @@ that against zero-shot depth networks and a learned 2D→3D model on simulated r
 \*20 other rallies from the same simulator.
 
 On OpenAI's demo clip (not included here) the pipeline took 46 s on a CPU for 26 s of video. It reconstructed 16 shots,
-each fitted to 1.8–4.0 px, and called the disputed close call in by a few cm. The clip has no ground truth, and the hit times
+each fitted to 1.8–4.0 px, and called the closest bounce (on the sideline) in by a few cm. The clip has no ground truth, and the hit times
 were picked by hand and checked frame by frame. See [the write-up](posts/blog.md) for details and limits.
 
 ## How it works
