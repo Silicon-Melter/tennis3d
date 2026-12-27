@@ -31,6 +31,6 @@ This isn't a claim that general models are useless. They're great for open-ended
 Use the right tool for the job.
 
 Code, benchmark and method: https://github.com/Silicon-Melter/tennis3d
-Full write-up: https://silicon-melter.github.io/tennis3d/
+Full write-up: https://noppawit-earth.github.io/projects/tennis3d/
 
 #ComputerVision #MachineLearning #SportsAnalytics #OpenSource
