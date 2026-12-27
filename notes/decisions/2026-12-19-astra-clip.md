@@ -101,3 +101,16 @@
 - Renders on the 3070 at ~/tennis3d-results/demo-v3/ (demo.mp4 with 1/4-speed zoom on the close call, demo-audio.mp4 with
   sound), from astra-v8, frames 0:630. Not in the repo (OpenAI's frames).
 - Gap: no test that the fitted bounce is preferred over the frame-sampled one (checked by eye).
+
+## 2026-12-27: Astra's published result compared; site page with OpenAI's clip side by side
+- OpenAI's launch page (https://openai.com/index/introducing-gpt-6-3-astra/) ships the widget data in its JS chunk: Astra's 2D ball
+  track (674 frames, 1920×1080 px), hit frames A (17) and bounce frames B (21), audio events (18 hits incl. the serve 1.337 s and
+  25.543 s after the point; crowd reaction from 24.853 s). The 3D is computed in the browser: fixed perspective (far baseline
+  850 px, near 1920 px), ball height 1 m at hits (2.65 m at the serve), 0 at bounces, depth interpolated linearly. No physics.
+- Recomputed with the page's formula and compared with astra-v8 H: 16 first bounces, median 0.36 m apart, worst 2.87 m (shot 11),
+  mostly along the court. Shot 16 (close call): Astra x = 4.211 → OUT by 9.6 cm (ball centre), ours 4.102 → IN by 1.3 cm.
+  The only first bounce Astra's published view puts out, so most likely the one the critic meant.
+- Hit times: our hand hits match Astra's audio hits within 5 ms on 14 of 16; 5.713 vs 5.849 and 18.27 vs 18.304 differ.
+- Evidence for IN (no ground truth): physics fit at 4 px rms, the frames show the ball on the line, crowd reaction starts at the bounce.
+- Owner asked to show OpenAI's clip side by side on the personal site: done (noppawit-earth.github.io PRs #19–#21,
+  /projects/tennis3d/). OpenAI's frames are on the site only, still not in this repo.

@@ -19,7 +19,9 @@ On 30 simulated rallies where the true 3D path is known exactly:
 Then I ran it on OpenAI's own clip:
 • 26 s of video in 46 s on a CPU, at no cost
 • 16 shots, each fitted to within 1.8–4.0 px of the ball's position in the frame
-• The closest call, right on the sideline: IN by a few cm
+• Same bounces as Astra's published overhead view, to a median of 36 cm, except one: the closest call. Astra's view says OUT by about 10 cm. Physics says IN by a few cm.
+
+What Astra actually published: OpenAI's page doesn't hold a 3D path. It holds a 2D ball track and the hit and bounce times, and a short formula in the browser turns them into 3D. It assumes the ball is 1 m high at every hit and on the ground at every bounce, and fills in the depth in straight lines between them. There's no gravity in it.
 
 What I couldn't do:
 • The clip is AI-generated, so there's no ground truth for it.
