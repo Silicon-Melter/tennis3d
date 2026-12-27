@@ -2,6 +2,7 @@
 title: "Rebuilding OpenAI's tennis demo with classical computer vision"
 date: 2026-12-26
 tags: [computer vision, physics, tennis, benchmark]
+layout: default
 ---
 
 # Rebuilding OpenAI's tennis demo with classical computer vision
@@ -94,7 +95,13 @@ I ran the same pipeline on the demo clip (24 fps, 1920×1080) on a CPU, at no co
 That a real ball flight (gravity, drag, spin and bounce) fits each shot of a *generated* video to within a few pixels is
 interesting in its own right: the video model has learned fairly physical ball motion.
 
-[demo video: the clip with our 3D path drawn on it, a rotating 3D view, the overhead bounce map, and a ¼-speed zoom on the close call]
+![Overhead bounce map, rotating 3D view and per-shot stats for the last 6 s of the rally](media/demo.gif)
+
+*The last 6 s of the rally, reconstructed by the hybrid method. Left: every first bounce from above. Right: the 3D path
+with its shadow, and the current shot's speed, net clearance and call. [Full 26 s video](media/demo.mp4). OpenAI's
+footage itself is not shown here; watch it in their launch post.*
+
+![Shot 16 lands on the right singles sideline: IN](media/close-call.png)
 
 ## 6. What this does not prove
 
@@ -121,4 +128,4 @@ General multimodal models are impressive at open-ended questions. But this task 
 physics**, and using them gives centimetre accuracy, a runtime of seconds on a CPU, zero cost, and a method where every
 number can be checked. Use the right tool for the job, and measure it.
 
-Code, simulator and benchmark: https://github.com/Silicon-Melter/tennis3d
+Code, simulator and benchmark: [github.com/Silicon-Melter/tennis3d](https://github.com/Silicon-Melter/tennis3d)
