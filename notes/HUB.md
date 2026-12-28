@@ -4,9 +4,15 @@
 estimation, learned lifting), measured on exact synthetic 3D ground truth, as the basis for a LinkedIn post
 answering OpenAI's GPT-6.3 Astra tennis demo ("right tool for the job").
 
-**State (2026-12-17):** Merged: simulator (#1), renderer (#2), realism (#3), method B physics fit (#4), all swe-verify PASS. Method B on fresh rallies: median 3D error 10 cm (realistic noise), 99% in/out right; the first-shot no-bounce failure is fixed (#5, heavy-noise worst rally 2.14 m -> 0.37 m on fresh seeds; its hidden tests do not separate old from new code, so the next physics plan pins a failing rally as a test). Method A merged (#6): best depth network rescaled to the court is 6.4 m median 3D error vs B 0.087 m on the same 20 rallies; the depth at the ball follows the court behind it (corr 0.64), not the ball (0.30); see notes/decisions/2026-12-17-method-a-result.md. Method C merged (#7): 18k-of-40k-step checkpoint, median 0.337 m vs B 0.066 m on 30 fresh rallies, 230x faster but misses most bounces; training was cut at the 150-min limit (CPU-bound data, 1.5-2.4 steps/s) and ran on GPU 0 although booked on GPU 1.
-(notes/decisions/2026-12-17-tennis-methods.md). Test container now has numpy, scipy, OpenCV. P1 `tennis-sim` is being sent.
+**State (2026-12-28): CLOSED by the owner.** Everything is on master; nothing is running and no plan is open.
 
-**Next:** P1 simulator → P1b renderer → P2 physics (B), P3 depth (A), P4 learned (C) → P5 benchmark + demo + post. GPU steps run on the 3070, GPU 1.
+- Simulated rallies (30 held-out): H 6.4 cm median, 152/153 calls; B 6.7 cm; C 12.1 cm; depth networks 6.4 m or worse.
+- OpenAI's clip: 16 shots, all first bounces in, closest call IN by a few cm (Astra's published view: OUT by 9.6 cm).
+- Public: repo README, https://noppawit-earth.github.io/projects/tennis3d/, and the LinkedIn draft in posts/linkedin.md.
 
-**Open questions for the owner:** none. Astra clip: PR #10 merged; hit-from-track rule failed twice (lead design flaw), stopped; physics-labelled onsets proposed; artifact updated with the clip result.
+**Known flaw, not fixed (owner's choice):** on OpenAI's clip 14 of 16 shots start in the wrong place, so speeds and net clearances
+there are not reliable. It is stated in the README, the write-ups and the LinkedIn draft. Details: notes/decisions/2026-12-19-astra-clip.md.
+
+**If reopened:** in fit_rally, tie consecutive shots together at the hit and bound each launch to the hitter's area; then rerun the clip
+and re-render (scripts on the 3070 in ~/tennis3d-results/compare3d/). Also open: automatic hit detection on real clips, retraining C at
+several frame rates, running the clip through the Astra API.
